@@ -1,0 +1,18 @@
+#!/bin/sh
+# AxsNotchIsland（刘海灵动岛）安装后脚本。
+# 本插件只注入 SpringBoard（窗口 + 系统事件监听），不涉及 mediaserverd 等守护进程。
+# 故意不 killall SpringBoard：Sileo 安装完成后会提示“注销/Respring”，
+# 由用户手动注销一次即可加载新 dylib，避免安装中途强杀桌面导致收尾异常。
+# 任何一步失败都不阻塞安装。
+
+# 确保 dylib / filter / 面板 bundle 权限可读（root:wheel 由 fix_deb_owner 归一）。
+JBROOT=""
+for c in /var/jb /var/jb; do
+    if [ -d "$c/Library/MobileSubstrate/DynamicLibraries" ]; then JBROOT="$c"; break; fi
+done
+if [ -n "$JBROOT" ]; then
+    chmod 0644 "$JBROOT/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland"*.dylib 2>/dev/null || true
+    chmod 0644 "$JBROOT/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland"*.plist 2>/dev/null || true
+fi
+
+exit 0

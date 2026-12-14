@@ -1,0 +1,13 @@
+# Theos 构建产物
+.theos/
+packages/
+debroot/
+*.deb
+*.o
+*.dylib
+*.bundle/
+
+# 系统/编辑器
+.DS_Store
+*.swp
+*~

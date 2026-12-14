@@ -1,0 +1,9 @@
+Package: com.axs.notchisland
+Name: 刘海灵动岛
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: 在刘海屏上模拟灵动岛，把实时活动与音乐/通话/音量/充电/蓝牙等系统事件推送到刘海胶囊。支持原生实时活动渲染与自绘保底双轨、外观/动效/手势/刘海校准。
+Maintainer: Axs
+Author: Axs
+Section: Axs-Tweaks
+Depends: mobilesubstrate, preferenceloader

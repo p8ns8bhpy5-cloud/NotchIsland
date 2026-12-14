@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "NotchIsland",
+  "id": "notchisland",
+  "display_name": "刘海灵动岛",
+  "class_prefix": "AxsNotchIsland",
+  "symbol_prefix": "axs_notchisland",
+  "package": "com.axs.notchisland",
+  "bundle": "com.apple.springboard",
+  "sdk_version": "16.5",
+  "minimum_ios": "15.0",
+  "preferences": true,
+  "slider": true,
+  "github_actions": true
+}

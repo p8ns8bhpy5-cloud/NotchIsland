@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>title</key><string>刘海灵动岛</string>
+    <key>items</key>
+    <array>
+
+        <!-- ============ 总开关 ============ -->
+        <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>总开关</string>
+            <key>footerText</key><string>开启后注销一次 SpringBoard 生效。实时活动默认走自绘卡片，可在“实时活动”里开启系统原生渲染。</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>启用刘海灵动岛</string>
+            <key>key</key><string>enabled</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><false/>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>诊断日志（Console 过滤 NotchIsland）</string>
+            <key>key</key><string>debugLog</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><false/>
+        </dict>
+
+        <!-- ============ 实时活动（核心） ============ -->
+        <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>实时活动（推送到刘海）</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>全局实时活动</string>
+            <key>key</key><string>expLiveActivities</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><true/>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>最小化视图</string>
+            <key>key</key><string>expLiveMinimized</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><true/>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>系统原生渲染（ACUIS，实验）</string>
+            <key>key</key><string>liveNativeRender</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><false/>
+            <key>footerText</key><string>关闭时用自绘简洁卡片保底；开启后调用系统活动渲染器完整还原 App 实时活动 UI，需真机调试。</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>显示来源 App 图标</string>
+            <key>key</key><string>liveShowIcon</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><true/>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSTitleValueCell</string>
+            <key>cellClass</key><string>AxsNotchIslandSliderCell</string>
+            <key>label</key><string>最多同时显示</string>
+            <key>key</key><string>liveMaxActivities</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><real>1.0</real>
+            <key>min</key><real>1.0</real>
+            <key>max</key><real>5.0</real>
+        </dict>
+
+        <!-- ============ 活动内容 ============ -->
+        <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>活动内容 · 音乐 / 通话 / 系统</string>
+        </dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>音乐卡片</string><key>key</key><string>media</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>专辑封面光晕</string><key>key</key><string>musicGlow</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>显示歌名</string><key>key</key><string>mediaTitle</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>暂停时保留卡片</string><key>key</key><string>pausedMedia</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>通话卡片</string><key>key</key><string>calls</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>来电自动展开</string><key>key</key><string>expandIncomingCalls</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>通话时长前置</string><key>key</key><string>callTimeLeading</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>隐藏系统来电横幅</string><key>key</key><string>hideCallBanner</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>未接来电提醒</string><key>key</key><string>missedCalls</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>音量 HUD</string><key>key</key><string>expVolumeSystem</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>计时器 / 秒表</string><key>key</key><string>timer</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>屏幕录制</string><key>key</key><string>recording</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>隐藏录屏药丸</string><key>key</key><string>hideRecordingPill</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>麦克风 / 相机指示灯</string><key>key</key><string>sensorDot</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>屏幕镜像</string><key>key</key><string>mirroring</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>手电筒</string><key>key</key><string>flashlight</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>手电光束效果</string><key>key</key><string>expFlashlightBeam</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>现代手电样式</string><key>key</key><string>expFlashlightModern</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>手电实时颜色</string><key>key</key><string>expFlashlightLiveColour</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>App 下载 / 更新</string><key>key</key><string>appInstalls</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+
+        <!-- ============ 外观 ============ -->
+        <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>外观</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSegmentCell</string>
+            <key>label</key><string>紧凑样式</string>
+            <key>key</key><string>compactStyle</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><integer>2</integer>
+            <key>validTitles</key><array><string>下拉</string><string>两侧</string><string>自动</string></array>
+            <key>values</key><array><integer>0</integer><integer>1</integer><integer>2</integer></array>
+        </dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>高亮描边</string><key>key</key><string>highlight</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>高亮不透明度</string><key>key</key><string>highlightOpacity</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>0.65</real><key>min</key><real>0.1</real><key>max</key><real>1.0</real></dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>圆角强度</string><key>key</key><string>roundness</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>1.0</real><key>min</key><real>0.0</real><key>max</key><real>3.0</real></dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>两侧宽度</string><key>key</key><string>sidesWidth</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>46.0</real><key>min</key><real>0.0</real><key>max</key><real>300.0</real></dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>下巴高度</string><key>key</key><string>chinHeight</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>30.0</real><key>min</key><real>0.0</real><key>max</key><real>150.0</real></dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>展开边距</string><key>key</key><string>expandedMargin</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>8.0</real><key>min</key><real>-60.0</real><key>max</key><real>150.0</real></dict>
+        <dict>
+            <key>cell</key><string>PSSegmentCell</string>
+            <key>label</key><string>字体风格</string>
+            <key>key</key><string>fontStyle</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><integer>1</integer>
+            <key>validTitles</key><array><string>SF</string><string>圆体</string><string>衬线</string></array>
+            <key>values</key><array><integer>0</integer><integer>1</integer><integer>2</integer></array>
+        </dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>长文本自动缩小</string><key>key</key><string>shrinkText</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>模糊强度</string><key>key</key><string>blurStrength</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>14.0</real><key>min</key><real>2.0</real><key>max</key><real>40.0</real></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>现代化样式</string><key>key</key><string>modernize</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>展开时淡出状态栏</string><key>key</key><string>fadeStatusBar</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>在当前 App 内隐藏</string><key>key</key><string>hideWhenAppActive</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>截图时隐藏</string><key>key</key><string>hideFromCapture</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>空闲最小化延迟（秒）</string><key>key</key><string>minimizeDelay</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>3.0</real><key>min</key><real>0.1</real><key>max</key><real>60.0</real></dict>
+
+        <!-- ============ 动效 ============ -->
+        <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>动效</string></dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>弹性</string><key>key</key><string>bounciness</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>0.6</real><key>min</key><real>0.0</real><key>max</key><real>2.0</real></dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>动画速度</string><key>key</key><string>animationSpeed</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>1.0</real><key>min</key><real>0.1</real><key>max</key><real>5.0</real></dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>拉伸强度</string><key>key</key><string>stretchiness</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>1.0</real><key>min</key><real>0.0</real><key>max</key><real>10.0</real></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>触觉反馈</string><key>key</key><string>haptics</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>从刘海变形展开</string><key>key</key><string>morphNotch</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>按卡片尺寸调速</string><key>key</key><string>sizeBasedSpeed</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+
+        <!-- ============ 手势 ============ -->
+        <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>手势</string></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>点刘海预览</string><key>key</key><string>notchPeek</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>长按展开 / 收起</string><key>key</key><string>holdGesture</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>点波形播放 / 暂停</string><key>key</key><string>tapWaveform</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>上滑关闭</string><key>key</key><string>swipeUpDismiss</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>点按打开来源 App</string><key>key</key><string>tapOpensApp</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>自动收起延迟（秒）</string><key>key</key><string>autoCollapseDelay</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>5.0</real><key>min</key><real>0.5</real><key>max</key><real>120.0</real></dict>
+
+        <!-- ============ 刘海校准 ============ -->
+        <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>刘海校准（iPhone 13 刘海屏）</string>
+            <key>footerText</key><string>若胶囊与刘海边缘有偏差，微调宽/高偏移与圆角；校准后可点“重置校准”恢复默认。</string>
+        </dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>宽度偏移</string><key>key</key><string>notchWidthOffset</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>0.0</real><key>min</key><real>-250.0</real><key>max</key><real>250.0</real></dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>高度偏移</string><key>key</key><string>notchHeightOffset</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>0.0</real><key>min</key><real>-100.0</real><key>max</key><real>100.0</real></dict>
+        <dict><key>cell</key><string>PSTitleValueCell</string><key>cellClass</key><string>AxsNotchIslandSliderCell</string><key>label</key><string>圆角校准</string><key>key</key><string>notchRoundness</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><real>1.0</real><key>min</key><real>0.0</real><key>max</key><real>1.2</real></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>虚拟刘海（常驻黑色胶囊）</string><key>key</key><string>virtualNotch</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>空闲时显示虚拟刘海</string><key>key</key><string>virtualNotchIdle</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict>
+            <key>cell</key><string>PSSegmentCell</string>
+            <key>label</key><string>横屏样式</string>
+            <key>key</key><string>landscapeStyle</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><integer>1</integer>
+            <key>validTitles</key><array><string>普通</string><string>实际刘海</string></array>
+            <key>values</key><array><integer>0</integer><integer>1</integer></array>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSButtonCell</string>
+            <key>label</key><string>重置刘海校准</string>
+            <key>action</key><string>axs_notchisland_resetNotchCalibration:</string>
+        </dict>
+
+        <!-- ============ 系统通知事件 ============ -->
+        <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>系统通知事件</string></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>充电</string><key>key</key><string>charging</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>低电量提醒</string><key>key</key><string>battery</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>低功耗模式</string><key>key</key><string>lowPower</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>铃声 / 静音</string><key>key</key><string>ringer</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>替换系统铃声 HUD</string><key>key</key><string>replaceRingerHUD</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>蓝牙</string><key>key</key><string>bluetooth</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>WiFi</string><key>key</key><string>wifi</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>飞行模式</string><key>key</key><string>airplane</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>个人热点</string><key>key</key><string>expHotspot</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>专注模式</string><key>key</key><string>focus</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>截图</string><key>key</key><string>screenshot</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>旋转锁</string><key>key</key><string>rotationLock</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>解锁欢迎动画</string><key>key</key><string>unlock</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>仅真实解锁时</string><key>key</key><string>unlockRealOnly</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>Face ID / Touch ID</string><key>key</key><string>expBiometrics</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>每日问候</string><key>key</key><string>greeting</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>每次解锁都问候</string><key>key</key><string>greetingEveryUnlock</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>特殊日子</string><key>key</key><string>specialDays</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><true/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>更新提醒</string><key>key</key><string>updateAlerts</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+
+        <!-- ============ 实验区 ============ -->
+        <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>实验区（可能不稳定）</string></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>通知弹窗进刘海</string><key>key</key><string>expAlertNotch</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>剪贴板提示</string><key>key</key><string>expClipboard</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>清空状态栏</string><key>key</key><string>expClearStatusBar</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>通知进刘海</string><key>key</key><string>expNotifNotch</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>单侧布局</string><key>key</key><string>expOneSide</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>Shazam 动画</string><key>key</key><string>expShazam</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+
+        <!-- ============ 高级 / 关于 ============ -->
+        <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>高级</string></dict>
+        <dict>
+            <key>cell</key><string>PSButtonCell</string>
+            <key>label</key><string>检查更新</string>
+            <key>action</key><string>axs_notchisland_checkUpdate:</string>
+        </dict>
+
+    </array>
+</dict>
+</plist>
