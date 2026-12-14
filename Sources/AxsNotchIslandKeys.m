@@ -162,7 +162,9 @@ NSDictionary<NSString *, id> *AxsNotchIslandDefaults(void) {
             ANIKeyMedia: @YES,
             ANIKeyMediaGlow: @YES,
             ANIKeyMediaTitle: @YES,
-            ANIKeyPausedMedia: @YES,
+            // 默认暂停/停止即收起音乐卡、释放刘海，避免“音乐关了岛还常驻”；
+            // 需要暂停时仍保留卡片的用户可在面板手动打开“暂停时保留卡片”。
+            ANIKeyPausedMedia: @NO,
             ANIKeyCalls: @YES,
             ANIKeyExpandIncomingCalls: @YES,
             ANIKeyCallTimeLeading: @YES,

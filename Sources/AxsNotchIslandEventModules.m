@@ -15,8 +15,13 @@ static void ani_darwinTrampoline(CFNotificationCenterRef center, void *observer,
     id obj = (__bridge id)observer;
     if ([obj respondsToSelector:@selector(ani_handleDarwin:)]) {
         NSString *n = name ? (__bridge NSString *)name : @"";
-        ANILog(@"module event id=%@ darwin=%@", [obj ani_moduleIdentifier], n);
-        ((void (*)(id, SEL, id))objc_msgSend)(obj, @selector(ani_handleDarwin:), n);
+        ANILogAlways(@"module event id=%@ darwin=%@", [obj ani_moduleIdentifier], n);
+        @try {
+            ((void (*)(id, SEL, id))objc_msgSend)(obj, @selector(ani_handleDarwin:), n);
+        } @catch (NSException *e) {
+            ANILogAlways(@"module %@ handleDarwin exception: %@ reason=%@",
+                         [obj ani_moduleIdentifier], NSStringFromClass([e class]), e.reason);
+        }
     }
 }
 
@@ -40,7 +45,10 @@ static void ani_darwinTrampoline(CFNotificationCenterRef center, void *observer,
 
 - (void)ani_start {
     if (self.started) return;
-    if (![self ani_isEnabled]) return;
+    // 注意：此处不再二次判断 ani_isEnabled。调用方（Controller 首次启动、
+    // ani_configurationDidChange 热切换）都已按当前配置判断；而 Config 用独立串行队列
+    // 异步 reload，存在“调用方读到新值、本方法再读时快照尚未刷新”的时序窗口，
+    // 二次检查会误判 NO，导致“开关已打开但模块永不启动”。
     self.started = YES;
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     for (NSString *name in self.notificationNames) {
@@ -55,15 +63,28 @@ static void ani_darwinTrampoline(CFNotificationCenterRef center, void *observer,
     if (self.pollInterval > 0) {
         __weak typeof(self) weakSelf = self;
         self.pollTimer = [NSTimer scheduledTimerWithTimeInterval:self.pollInterval repeats:YES block:^(NSTimer *t) {
-            [weakSelf ani_poll];
+            // 轮询回调必须兜底：子类 ani_poll 访问系统服务（如 UIPasteboard）若抛异常，
+            // 未捕获会直接在 SpringBoard 主线程崩溃/重启。
+            @try {
+                [weakSelf ani_poll];
+            } @catch (NSException *e) {
+                ANILogAlways(@"module %@ poll exception: %@ reason=%@",
+                             weakSelf.moduleID, NSStringFromClass([e class]), e.reason);
+            }
         }];
     }
-    [self ani_onStart];
-    // 生命周期关键日志：无论 debug 开关都落盘，便于确认模块是否真的被启动。
+    // 生命周期关键日志前置到 ani_onStart 之前：即使子类 onStart 抛异常，也能看到
+    // “已启动”，不会再出现“开关 enabled=1 但没有 module start 日志”的假象。
     ANILogAlways(@"module start id=%@ enabled=%d notif=%lu darwin=%lu poll=%.2f",
                  self.moduleID, [self ani_isEnabled],
                  (unsigned long)self.notificationNames.count,
                  (unsigned long)self.darwinNames.count, self.pollInterval);
+    @try {
+        [self ani_onStart];
+    } @catch (NSException *e) {
+        ANILogAlways(@"module %@ onStart exception: %@ reason=%@",
+                     self.moduleID, NSStringFromClass([e class]), e.reason);
+    }
 }
 
 - (void)ani_stop {
@@ -91,8 +112,14 @@ static void ani_darwinTrampoline(CFNotificationCenterRef center, void *observer,
 
 - (void)ani_notificationBridge:(NSNotification *)note {
     // 统一事件入口日志：确认系统通知是否真的到达 SpringBoard 进程。
-    ANILog(@"module event id=%@ notif=%@", self.moduleID, note.name);
-    [self ani_handleNotification:note];
+    // 用 Always 落盘：用户无需手动开 debug 开关，回传日志即可判断“事件没到”还是“到了没弹卡”。
+    ANILogAlways(@"module event id=%@ notif=%@", self.moduleID, note.name);
+    @try {
+        [self ani_handleNotification:note];
+    } @catch (NSException *e) {
+        ANILogAlways(@"module %@ handleNotification exception: %@ reason=%@",
+                     self.moduleID, NSStringFromClass([e class]), e.reason);
+    }
 }
 
 - (void)ani_onStart {}
@@ -689,6 +716,8 @@ static void ani_darwinTrampoline(CFNotificationCenterRef center, void *observer,
 @interface AxsNotchIslandClipboardModule : AxsNotchIslandEventModule
 @property (nonatomic, assign) NSInteger lastChangeCount;
 @property (nonatomic, copy) NSString *lastContent;
+@property (nonatomic, assign) BOOL pasteboardAvailable;
+@property (nonatomic, assign) NSInteger consecutiveFailures;
 @end
 @implementation AxsNotchIslandClipboardModule
 
@@ -699,17 +728,48 @@ static void ani_darwinTrampoline(CFNotificationCenterRef center, void *observer,
         self.cardKind = ANICardKindClipboard;
         // 私有 UIKit 通知：在粘贴板变化的进程内 post；SpringBoard 不一定收到，故再用轮询兜底。
         self.notificationNames = @[@"_UIPasteboardChangedNotification"];
-        self.pollInterval = 1.0;
+        // 2s 轮询：降低对 SpringBoard 主线程的访问频率，避免高频访问 UIPasteboard 造成卡顿。
+        self.pollInterval = 2.0;
+        self.pasteboardAvailable = YES;
     }
     return self;
 }
 
+// 统一的安全读取入口：任何异常都返回 nil，绝不向上抛（防止 timer/通知回调在 SpringBoard 崩溃）。
+- (UIPasteboard *)ani_safePasteboard {
+    @try {
+        UIPasteboard *pb = [UIPasteboard generalPasteboard];
+        if (!pb) {
+            ANILogAlways(@"clipboard generalPasteboard returned nil");
+            return nil;
+        }
+        return pb;
+    } @catch (NSException *e) {
+        ANILogAlways(@"clipboard generalPasteboard exception: %@ reason=%@",
+                     NSStringFromClass([e class]), e.reason);
+        return nil;
+    }
+}
+
 - (void)ani_onStart {
     // 以当前剪贴板为基线，避免启动瞬间把历史内容当成“新复制”弹卡。
-    UIPasteboard *pb = [UIPasteboard generalPasteboard];
-    self.lastChangeCount = pb.changeCount;
-    self.lastContent = pb.string ?: @"";
-    ANILogAlways(@"clipboard module baseline changeCount=%ld", (long)self.lastChangeCount);
+    UIPasteboard *pb = [self ani_safePasteboard];
+    if (!pb) {
+        self.pasteboardAvailable = NO;
+        ANILogAlways(@"clipboard module unavailable in this process, polling disabled");
+        return;
+    }
+    @try {
+        self.lastChangeCount = pb.changeCount;
+        self.lastContent = pb.string ?: @"";
+        self.pasteboardAvailable = YES;
+        self.consecutiveFailures = 0;
+        ANILogAlways(@"clipboard module baseline changeCount=%ld", (long)self.lastChangeCount);
+    } @catch (NSException *e) {
+        self.pasteboardAvailable = NO;
+        ANILogAlways(@"clipboard baseline exception: %@ reason=%@",
+                     NSStringFromClass([e class]), e.reason);
+    }
 }
 
 - (void)ani_handleNotification:(NSNotification *)note {
@@ -721,36 +781,57 @@ static void ani_darwinTrampoline(CFNotificationCenterRef center, void *observer,
 }
 
 - (void)checkPasteboard {
+    if (!self.pasteboardAvailable) return;
     // UIPasteboard 读取放主线程，避免跨线程访问。
     axs_notchisland_on_main(^{
-        UIPasteboard *pb = [UIPasteboard generalPasteboard];
-        NSInteger count = pb.changeCount;
-        if (count == self.lastChangeCount) return;
-        self.lastChangeCount = count;
+        @try {
+            UIPasteboard *pb = [self ani_safePasteboard];
+            if (!pb) {
+                [self ani_noteFailure];
+                return;
+            }
+            NSInteger count = pb.changeCount;
+            self.consecutiveFailures = 0;
+            if (count == self.lastChangeCount) return;
+            self.lastChangeCount = count;
 
-        NSString *text = pb.string;
-        if (text.length == 0) {
-            // 图片 / 其他类型：changeCount 变化但无文本。
-            if (self.lastContent.length == 0) return; // 连续非文本不重复提示
-            self.lastContent = @"";
-            [self presentTransientTitle:@"已复制" subtitle:@"图片或其他内容" duration:2.0];
-            ANILogAlways(@"clipboard changed (non-text) count=%ld", (long)count);
-            return;
+            NSString *text = pb.string;
+            if (text.length == 0) {
+                // 图片 / 其他类型：changeCount 变化但无文本。
+                if (self.lastContent.length == 0) return; // 连续非文本不重复提示
+                self.lastContent = @"";
+                [self presentTransientTitle:@"已复制" subtitle:@"图片或其他内容" duration:2.0];
+                ANILogAlways(@"clipboard changed (non-text) count=%ld", (long)count);
+                return;
+            }
+            // 相同内容重复复制不打扰。
+            if ([text isEqualToString:self.lastContent]) return;
+            self.lastContent = text;
+
+            NSString *preview = [text stringByReplacingOccurrencesOfString:@"[\r\n]+"
+                                                               withString:@" "
+                                                                  options:NSRegularExpressionSearch
+                                                                    range:NSMakeRange(0, text.length)];
+            preview = [preview stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (preview.length > 48) preview = [[preview substringToIndex:48] stringByAppendingString:@"…"];
+            [self presentTransientTitle:@"已复制" subtitle:preview.length ? preview : @"（空内容）" duration:2.2];
+            // 只记录长度，不记录全文，保护剪贴板隐私。
+            ANILogAlways(@"clipboard changed textLen=%lu count=%ld", (unsigned long)text.length, (long)count);
+        } @catch (NSException *e) {
+            [self ani_noteFailure];
+            ANILogAlways(@"clipboard check exception: %@ reason=%@",
+                         NSStringFromClass([e class]), e.reason);
         }
-        // 相同内容重复复制不打扰。
-        if ([text isEqualToString:self.lastContent]) return;
-        self.lastContent = text;
-
-        NSString *preview = [text stringByReplacingOccurrencesOfString:@"[\r\n]+"
-                                                           withString:@" "
-                                                              options:NSRegularExpressionSearch
-                                                                range:NSMakeRange(0, text.length)];
-        preview = [preview stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (preview.length > 48) preview = [[preview substringToIndex:48] stringByAppendingString:@"…"];
-        [self presentTransientTitle:@"已复制" subtitle:preview.length ? preview : @"（空内容）" duration:2.2];
-        // 只记录长度，不记录全文，保护剪贴板隐私。
-        ANILogAlways(@"clipboard changed textLen=%lu count=%ld", (unsigned long)text.length, (long)count);
     });
+}
+
+// 连续 3 次访问失败则判定本进程不可用，停止后续轮询，避免异常反复冲击主线程。
+- (void)ani_noteFailure {
+    self.consecutiveFailures++;
+    if (self.consecutiveFailures >= 3 && self.pasteboardAvailable) {
+        self.pasteboardAvailable = NO;
+        ANILogAlways(@"clipboard disabled after %ld consecutive failures", (long)self.consecutiveFailures);
+    }
 }
 
 @end
@@ -858,30 +939,36 @@ static NSString *ani_truncateOneLine(NSString *s, NSUInteger max) {
 }
 
 - (void)ani_start {
-    [super ani_start];
+    // 先装 hook（内部全 @try，失败也不影响基类启动与其他模块），再走基类生命周期。
     [self installBannerHook];
+    [super ani_start];
 }
 
 - (void)installBannerHook {
     if (g_ani_bannerHookInstalled) return;
     @synchronized ([AxsNotchIslandNotificationModule class]) {
         if (g_ani_bannerHookInstalled) return;
-        Class cls = NSClassFromString(@"SBNotificationBannerDestination");
-        SEL sel = NSSelectorFromString(@"postNotificationRequest:");
-        if (!cls || !sel) {
-            ANILogAlways(@"notification hook: SBNotificationBannerDestination/postNotificationRequest: 不存在，镜像不可用");
-            return;
+        @try {
+            Class cls = NSClassFromString(@"SBNotificationBannerDestination");
+            SEL sel = NSSelectorFromString(@"postNotificationRequest:");
+            if (!cls || !sel) {
+                ANILogAlways(@"notification hook: SBNotificationBannerDestination/postNotificationRequest: 不存在，镜像不可用");
+                return;
+            }
+            Method m = class_getInstanceMethod(cls, sel);
+            if (!m) {
+                ANILogAlways(@"notification hook: 未找到实例方法 postNotificationRequest:");
+                return;
+            }
+            g_ani_origBannerPost = method_getImplementation(m);
+            g_ani_origBannerPostFn = (void (*)(id, SEL, id))g_ani_origBannerPost;
+            method_setImplementation(m, (IMP)ani_bannerPostHook);
+            g_ani_bannerHookInstalled = YES;
+            ANILogAlways(@"notification hook: 已安装 SBNotificationBannerDestination postNotificationRequest:");
+        } @catch (NSException *e) {
+            ANILogAlways(@"notification hook install exception: %@ reason=%@",
+                         NSStringFromClass([e class]), e.reason);
         }
-        Method m = class_getInstanceMethod(cls, sel);
-        if (!m) {
-            ANILogAlways(@"notification hook: 未找到实例方法 postNotificationRequest:");
-            return;
-        }
-        g_ani_origBannerPost = method_getImplementation(m);
-        g_ani_origBannerPostFn = (void (*)(id, SEL, id))g_ani_origBannerPost;
-        method_setImplementation(m, (IMP)ani_bannerPostHook);
-        g_ani_bannerHookInstalled = YES;
-        ANILogAlways(@"notification hook: 已安装 SBNotificationBannerDestination postNotificationRequest:");
     }
 }
 
@@ -960,17 +1047,22 @@ static void ani_bannerPostHook(id self, SEL _cmd, id request) {
 
     NSString *sub = ani_truncateOneLine(displayBody, 60);
     dispatch_async(dispatch_get_main_queue(), ^{
-        AxsNotchIslandCard *card = [AxsNotchIslandCard cardWithKind:ANICardKindAlert
-                                                          moduleID:@"notification"
-                                                       identifier:@"banner"];
-        card.title = displayTitle;
-        card.subtitle = sub;
-        card.detail = detail;
-        card.persistent = NO;
-        card.transientDuration = 3.5;
-        card.priority = 90;
-        card.actionBundleID = bundleID;
-        [[AxsNotchIslandBus sharedBus] ani_presentTransientCard:card duration:3.5];
+        @try {
+            AxsNotchIslandCard *card = [AxsNotchIslandCard cardWithKind:ANICardKindAlert
+                                                              moduleID:@"notification"
+                                                           identifier:@"banner"];
+            card.title = displayTitle;
+            card.subtitle = sub;
+            card.detail = detail;
+            card.persistent = NO;
+            card.transientDuration = 3.5;
+            card.priority = 90;
+            card.actionBundleID = bundleID;
+            [[AxsNotchIslandBus sharedBus] ani_presentTransientCard:card duration:3.5];
+        } @catch (NSException *e) {
+            ANILogAlways(@"notification mirror present exception: %@ reason=%@",
+                         NSStringFromClass([e class]), e.reason);
+        }
     });
 }
 

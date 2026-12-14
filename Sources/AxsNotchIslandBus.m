@@ -151,7 +151,16 @@
 - (void)ani_notifyConfigurationChanged {
     for (id<AxsNotchIslandModule> module in [self ani_modules]) {
         if ([module respondsToSelector:@selector(ani_configurationDidChange)]) {
-            @try { [module ani_configurationDidChange]; } @catch (__unused NSException *e) {}
+            @try {
+                [module ani_configurationDidChange];
+            } @catch (NSException *e) {
+                // 不能静默吞掉：否则某个模块热切换/启动抛异常时，日志里只剩“enabled=1”，
+                // 完全看不到失败原因。
+                NSString *mid = [module respondsToSelector:@selector(ani_moduleIdentifier)]
+                    ? [module ani_moduleIdentifier] : @"?";
+                ANILogAlways(@"module %@ config exception: %@ reason=%@",
+                             mid, NSStringFromClass([e class]), e.reason);
+            }
         }
     }
     [self recomputeActive];

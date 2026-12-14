@@ -196,11 +196,14 @@ static NSString *ani_mrConstant(NSString *name) {
 - (void)publish {
     if (![self ani_isEnabled]) { [self clearAllCards]; return; }
     if (!self.hasInfo || self.title.length == 0) {
+        ANILogAlways(@"media clear: no now-playing info (hasInfo=%d titleLen=%lu)",
+                     self.hasInfo, (unsigned long)self.title.length);
         [self clearAllCards];
         return;
     }
     // 暂停时按配置决定是否保留。
     if (!self.playing && ![AxsNotchIslandKeys boolForKey:ANIKeyPausedMedia]) {
+        ANILogAlways(@"media clear: paused and pausedMedia=NO, release island");
         [self clearAllCards];
         return;
     }

@@ -32,6 +32,7 @@
 @property (nonatomic, assign) BOOL virtualNotch;
 @property (nonatomic, assign) BOOL virtualNotchIdle;
 @property (nonatomic, assign) NSTimeInterval autoCollapseDelay;
+@property (nonatomic, assign) NSTimeInterval lastHitLogTime;
 
 @end
 
@@ -141,6 +142,14 @@
     if (self.capsuleView.hidden || self.capsuleView.alpha < 0.05) return nil;
     CGPoint p = [self convertPoint:point toView:self.capsuleView];
     if ([self.capsuleView pointInside:p withEvent:event]) {
+        // 节流日志：记录触摸被胶囊区域命中的位置/尺寸，定位“顶部滑动被拦截”。
+        NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+        if (now - self.lastHitLogTime > 1.0) {
+            self.lastHitLogTime = now;
+            ANILogAlways(@"island hit capsule point=%@ capsule=%@ state=%ld",
+                         NSStringFromCGPoint(point), NSStringFromCGRect(self.capsuleView.frame),
+                         (long)self.state);
+        }
         UIView *hit = [self.capsuleView hitTest:p withEvent:event];
         return hit ?: self.capsuleView;
     }
@@ -233,6 +242,9 @@
 
 - (void)ani_setState:(ANIIslandState)state animated:(BOOL)animated {
     if (self.state == state) return;
+    ANILogAlways(@"island state %ld->%ld animated=%d capsuleFrame=%@",
+                 (long)self.state, (long)state, animated,
+                 NSStringFromCGRect(self.capsuleView.frame));
     self.state = state;
     [self.cardView ani_setExpanded:(state == ANIIslandStateExpanded)];
     [self setNeedsLayout];
