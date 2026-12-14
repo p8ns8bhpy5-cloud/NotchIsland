@@ -34,20 +34,15 @@ import tarfile
 AR_MAGIC = b"!<arch>\n"
 AR_FMAG = b"`\n"
 
-# Theos 默认输出目录（传统 Substrate 兼容目录）。
-DYN_DIR = "var/jb/Library/MobileSubstrate/DynamicLibraries/"
-# NathanLR/ElleKit 实际扫描的 tweak 目录（真机日志确认）。
-TI_DIR = "var/jb/usr/lib/TweakInject/"
-
-# 双目录镜像：把 DynamicLibraries 下的同名文件原样复制一份到 TweakInject。
-# 只复制文件，不新增目录条目——dpkg 解压时会自动创建缺失的父目录，且可避免
-# 在“DynamicLibraries 是指向 TweakInject 的符号链接”的环境里写入目录条目冲突。
-MIRROR_COPIES = [
-    ("var/jb/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland.dylib",
-     "var/jb/usr/lib/TweakInject/AxsNotchIsland.dylib"),
-    ("var/jb/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland.plist",
-     "var/jb/usr/lib/TweakInject/AxsNotchIsland.plist"),
-]
+# 安装布局（v1.0.0-10 起）：
+#   deb 的 data.tar 只在 Theos 默认的 DynamicLibraries 目录放实体 dylib/plist——
+#   这是 v6/v8 真机验证可正常安装、面板入口正常的布局，dpkg 登记路径最稳。
+#   TweakInject 副本【不进 deb】，改由 scripts/postinst 在安装后运行时复制：
+#   NathanLR/ElleKit 真机从 /var/jb/usr/lib/TweakInject 加载普通 SpringBoard tweak
+#   （v6 日志确认）。这样既避免在 data.tar 里硬编码 TweakInject 多层目录条目
+#   （v1.0.0-9 曾因缺父目录条目导致 dpkg 解压失败、包不登记、设置入口消失），
+#   又能在安装后把文件放到 NathanLR 实际扫描的目录。
+#   dylib 内 flock 单例锁保证两个目录都被扫描时只装配一个实例。
 
 # 安装后脚本：强制注入到 control.tar（./postinst，root:root 0755）。
 POSTINST_NAME = "./postinst"
@@ -123,9 +118,6 @@ def rewrite_tar(body: bytes, name: str):
     # USTAR 最保守，目标路径均短于 100 字符；避免 PAX 扩展在老 dpkg 上的兼容问题。
     dst = tarfile.open(fileobj=out, mode="w", format=tarfile.USTAR_FORMAT)
     moved = []
-    present_names = set()
-    # data.tar 中已读出的普通文件：norm name -> (TarInfo 副本所需元数据, bytes)。
-    data_files = {}
     try:
         for member in src.getmembers():
             norm = _norm_name(member.name)
@@ -141,37 +133,11 @@ def rewrite_tar(body: bytes, name: str):
                 f = src.extractfile(member)
                 payload = f.read() if f else b""
                 dst.addfile(member, io.BytesIO(payload))
-                if is_data:
-                    data_files[norm] = (member, payload)
-                    present_names.add(norm)
             else:
                 dst.addfile(member)
-                if is_data:
-                    present_names.add(norm.rstrip("/"))
 
-        if is_data:
-            # 双目录镜像：把 DynamicLibraries 下的 dylib/plist 复制到 TweakInject。
-            for src_name, dst_name in MIRROR_COPIES:
-                if dst_name in present_names:
-                    continue  # 目标已存在（Theos 已打包），不重复添加。
-                if src_name not in data_files:
-                    moved.append("mirror SKIP (source missing): %s" % src_name)
-                    continue
-                src_member, payload = data_files[src_name]
-                ti = tarfile.TarInfo(name=dst_name)
-                ti.type = tarfile.REGTYPE
-                ti.size = len(payload)
-                ti.mode = src_member.mode or 0o644
-                ti.uid = 0
-                ti.gid = 0
-                ti.uname = "root"
-                ti.gname = "root"
-                ti.mtime = src_member.mtime or 0
-                dst.addfile(ti, io.BytesIO(payload))
-                present_names.add(dst_name)
-                moved.append("mirror %s -> %s (%d bytes)" % (src_name, dst_name, len(payload)))
-        else:
-            # control.tar：注入安装后脚本。
+        if not is_data:
+            # control.tar：注入安装后脚本（data.tar 保持 Theos 原始布局，不做镜像）。
             content = _load_postinst_bytes()
             ti = tarfile.TarInfo(name=POSTINST_NAME)
             ti.type = tarfile.REGTYPE

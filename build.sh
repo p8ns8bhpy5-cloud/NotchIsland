@@ -25,10 +25,10 @@ for scheme in "$@"; do
     make package THEOS_PACKAGE_SCHEME="$package_scheme"
 done
 
-# 打包后处理：deb 内 uid/gid 归一为 root:root、注入 scripts/postinst，
-# 并把 dylib/plist 从 DynamicLibraries 镜像复制一份到 var/jb/usr/lib/TweakInject
-# （NathanLR/ElleKit 真机从 TweakInject 加载普通 SpringBoard tweak；双目录保险，
-#  dylib 内 flock 单例锁防止两处都被扫描时重复加载）。
+# 打包后处理：deb 内 uid/gid 归一为 root:root、注入 scripts/postinst。
+# deb 实体只放 DynamicLibraries（dpkg 登记最稳）；postinst 安装后把 dylib/plist
+# 运行时复制到 var/jb/usr/lib/TweakInject（NathanLR/ElleKit 真机实际扫描目录），
+# dylib 内 flock 单例锁防止两目录都被扫描时重复加载。
 if command -v python3 >/dev/null 2>&1; then
     for deb in packages/*.deb; do
         [ -e "$deb" ] || continue
