@@ -202,13 +202,59 @@
         <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>更新提醒</string><key>key</key><string>updateAlerts</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
 
         <!-- ============ 实验区 ============ -->
-        <dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>实验区（可能不稳定）</string></dict>
-        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>通知弹窗进刘海</string><key>key</key><string>expAlertNotch</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
-        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>剪贴板提示</string><key>key</key><string>expClipboard</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
-        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>清空状态栏</string><key>key</key><string>expClearStatusBar</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
-        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>通知进刘海</string><key>key</key><string>expNotifNotch</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
-        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>单侧布局</string><key>key</key><string>expOneSide</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
-        <dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>Shazam 动画</string><key>key</key><string>expShazam</string><key>defaults</key><string>com.axs.notchisland</string><key>default</key><false/></dict>
+        <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>实验区</string>
+            <key>footerText</key><string>标注“已支持”的开关打开后立即生效，无需注销；标注“开发中”的功能当前版本开启暂无效果，将在后续版本提供。</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>通知弹窗进刘海（已支持·镜像）</string>
+            <key>key</key><string>expAlertNotch</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><false/>
+            <key>footerText</key><string>当前版本：通知到达时在刘海镜像显示摘要，系统横幅仍保留。“接管并隐藏系统横幅”将在下一版支持。</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>剪贴板提示（已支持）</string>
+            <key>key</key><string>expClipboard</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><false/>
+            <key>footerText</key><string>在任意 App 复制文字后，刘海弹出“已复制”与内容预览（仅显示前 48 字，日志不记录全文）。</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>清空状态栏（开发中）</string>
+            <key>key</key><string>expClearStatusBar</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><false/>
+            <key>footerText</key><string>该功能需深度 hook 状态栏布局，当前版本尚未实现，开启暂无效果，将在下一版提供。</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>通知进刘海（已支持·镜像）</string>
+            <key>key</key><string>expNotifNotch</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><false/>
+            <key>footerText</key><string>通知到达时在刘海镜像显示标题与正文摘要，系统横幅照常显示，不会拦截或隐藏任何通知。</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>单侧布局（开发中）</string>
+            <key>key</key><string>expOneSide</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><false/>
+            <key>footerText</key><string>当前版本尚未实现，开启暂无效果，将在后续版本提供。</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>label</key><string>Shazam 动画（开发中）</string>
+            <key>key</key><string>expShazam</string>
+            <key>defaults</key><string>com.axs.notchisland</string>
+            <key>default</key><false/>
+            <key>footerText</key><string>当前版本尚未实现，开启暂无效果，将在后续版本提供。</string>
+        </dict>
 
         <!-- ============ 诊断日志 ============ -->
         <dict>

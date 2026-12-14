@@ -124,7 +124,7 @@ static void axs_notchisland_testCardDarwinTrampoline(CFNotificationCenterRef cen
         for (id<AxsNotchIslandModule> m in self.modules) {
             @try {
                 if ([m ani_isEnabled]) [m ani_start];
-                else ANILog(@"module %@ disabled by config", [m ani_moduleIdentifier]);
+                else ANILogAlways(@"module %@ disabled by config", [m ani_moduleIdentifier]);
             } @catch (NSException *e) { ANILogAlways(@"start %@ failed: %@", [m ani_moduleIdentifier], e); }
         }
         ANILogAlways(@"running started：刘海窗口与模块已启动");

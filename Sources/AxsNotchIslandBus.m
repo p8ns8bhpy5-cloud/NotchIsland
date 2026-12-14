@@ -75,6 +75,8 @@
             [self.transient insertObject:card atIndex:0];
             [self scheduleTransientExpiry];
         }
+        ANILog(@"bus publish module=%@ kind=%ld persistent=%d key=%@ title=%@",
+               card.moduleID, (long)card.kind, card.persistent, [self keyForCard:card], card.title);
         [self recomputeActive];
     });
 }

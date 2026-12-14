@@ -15,6 +15,7 @@ static void ani_darwinTrampoline(CFNotificationCenterRef center, void *observer,
     id obj = (__bridge id)observer;
     if ([obj respondsToSelector:@selector(ani_handleDarwin:)]) {
         NSString *n = name ? (__bridge NSString *)name : @"";
+        ANILog(@"module event id=%@ darwin=%@", [obj ani_moduleIdentifier], n);
         ((void (*)(id, SEL, id))objc_msgSend)(obj, @selector(ani_handleDarwin:), n);
     }
 }
@@ -58,6 +59,11 @@ static void ani_darwinTrampoline(CFNotificationCenterRef center, void *observer,
         }];
     }
     [self ani_onStart];
+    // 生命周期关键日志：无论 debug 开关都落盘，便于确认模块是否真的被启动。
+    ANILogAlways(@"module start id=%@ enabled=%d notif=%lu darwin=%lu poll=%.2f",
+                 self.moduleID, [self ani_isEnabled],
+                 (unsigned long)self.notificationNames.count,
+                 (unsigned long)self.darwinNames.count, self.pollInterval);
 }
 
 - (void)ani_stop {
@@ -72,16 +78,20 @@ static void ani_darwinTrampoline(CFNotificationCenterRef center, void *observer,
     [self.pollTimer invalidate];
     self.pollTimer = nil;
     [self clearAllCards];
+    ANILogAlways(@"module stop id=%@", self.moduleID);
 }
 
 - (void)ani_configurationDidChange {
     BOOL enabled = [self ani_isEnabled];
+    ANILog(@"module config id=%@ enabled=%d started=%d", self.moduleID, enabled, self.started);
     if (enabled && !self.started) [self ani_start];
     else if (!enabled && self.started) [self ani_stop];
     else if (enabled && self.started) [self ani_onStart];
 }
 
 - (void)ani_notificationBridge:(NSNotification *)note {
+    // 统一事件入口日志：确认系统通知是否真的到达 SpringBoard 进程。
+    ANILog(@"module event id=%@ notif=%@", self.moduleID, note.name);
     [self ani_handleNotification:note];
 }
 
@@ -674,6 +684,265 @@ static void ani_darwinTrampoline(CFNotificationCenterRef center, void *observer,
 }
 @end
 
+#pragma mark - 剪贴板提示（私有通知 + changeCount 轮询双保险）
+
+@interface AxsNotchIslandClipboardModule : AxsNotchIslandEventModule
+@property (nonatomic, assign) NSInteger lastChangeCount;
+@property (nonatomic, copy) NSString *lastContent;
+@end
+@implementation AxsNotchIslandClipboardModule
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        self.moduleID = @"clipboard"; self.moduleTitle = @"剪贴板提示"; self.enabledKey = ANIKeyExpClipboard;
+        self.cardKind = ANICardKindClipboard;
+        // 私有 UIKit 通知：在粘贴板变化的进程内 post；SpringBoard 不一定收到，故再用轮询兜底。
+        self.notificationNames = @[@"_UIPasteboardChangedNotification"];
+        self.pollInterval = 1.0;
+    }
+    return self;
+}
+
+- (void)ani_onStart {
+    // 以当前剪贴板为基线，避免启动瞬间把历史内容当成“新复制”弹卡。
+    UIPasteboard *pb = [UIPasteboard generalPasteboard];
+    self.lastChangeCount = pb.changeCount;
+    self.lastContent = pb.string ?: @"";
+    ANILogAlways(@"clipboard module baseline changeCount=%ld", (long)self.lastChangeCount);
+}
+
+- (void)ani_handleNotification:(NSNotification *)note {
+    [self checkPasteboard];
+}
+
+- (void)ani_poll {
+    [self checkPasteboard];
+}
+
+- (void)checkPasteboard {
+    // UIPasteboard 读取放主线程，避免跨线程访问。
+    axs_notchisland_on_main(^{
+        UIPasteboard *pb = [UIPasteboard generalPasteboard];
+        NSInteger count = pb.changeCount;
+        if (count == self.lastChangeCount) return;
+        self.lastChangeCount = count;
+
+        NSString *text = pb.string;
+        if (text.length == 0) {
+            // 图片 / 其他类型：changeCount 变化但无文本。
+            if (self.lastContent.length == 0) return; // 连续非文本不重复提示
+            self.lastContent = @"";
+            [self presentTransientTitle:@"已复制" subtitle:@"图片或其他内容" duration:2.0];
+            ANILogAlways(@"clipboard changed (non-text) count=%ld", (long)count);
+            return;
+        }
+        // 相同内容重复复制不打扰。
+        if ([text isEqualToString:self.lastContent]) return;
+        self.lastContent = text;
+
+        NSString *preview = [text stringByReplacingOccurrencesOfString:@"[\r\n]+"
+                                                           withString:@" "
+                                                              options:NSRegularExpressionSearch
+                                                                range:NSMakeRange(0, text.length)];
+        preview = [preview stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (preview.length > 48) preview = [[preview substringToIndex:48] stringByAppendingString:@"…"];
+        [self presentTransientTitle:@"已复制" subtitle:preview.length ? preview : @"（空内容）" duration:2.2];
+        // 只记录长度，不记录全文，保护剪贴板隐私。
+        ANILogAlways(@"clipboard changed textLen=%lu count=%ld", (unsigned long)text.length, (long)count);
+    });
+}
+
+@end
+
+#pragma mark - 通知镜像（只观察系统横幅入口，不拦截、不隐藏系统横幅）
+
+// 全局只安装一次的 hook 原 IMP。
+static IMP g_ani_origBannerPost = NULL;
+static void (*g_ani_origBannerPostFn)(id, SEL, id) = NULL;
+static BOOL g_ani_bannerHookInstalled = NO;
+// 通知去重：dedupKey -> 最近一次镜像时间。
+static NSMutableDictionary<NSString *, NSDate *> *g_ani_recentNotif = nil;
+
+static NSString *ani_notifString(id obj, NSString *key) {
+    if (!obj || key.length == 0) return nil;
+    @try {
+        id v = [obj valueForKey:key];
+        if ([v isKindOfClass:[NSString class]]) return v;
+    } @catch (__unused NSException *e) {}
+    return nil;
+}
+
+static id ani_notifContent(id request) {
+    if (!request) return nil;
+    id content = nil;
+    @try { content = [request valueForKey:@"content"]; } @catch (__unused NSException *e) {}
+    if (!content) {
+        @try {
+            id notification = [request valueForKey:@"notification"];
+            if (notification) content = [notification valueForKey:@"content"];
+        } @catch (__unused NSException *e) {}
+    }
+    return content;
+}
+
+static NSString *ani_notifBundleID(id request, id content) {
+    NSString *bid = nil;
+    // 依次尝试 iOS 各版本可能的来源标识路径，全部 KVC 防御式读取。
+    bid = ani_notifString(request, @"bundleIdentifier");
+    if (bid.length == 0) bid = ani_notifString(content, @"bundleIdentifier");
+    if (bid.length == 0) {
+        @try {
+            id section = [request valueForKey:@"section"];
+            bid = ani_notifString(section, @"identifier");
+            if (bid.length == 0) bid = ani_notifString(section, @"bundleIdentifier");
+        } @catch (__unused NSException *e) {}
+    }
+    if (bid.length == 0) {
+        @try {
+            id source = [request valueForKey:@"source"];
+            bid = ani_notifString(source, @"bundleIdentifier");
+        } @catch (__unused NSException *e) {}
+    }
+    return bid;
+}
+
+static NSString *ani_truncateOneLine(NSString *s, NSUInteger max) {
+    if (s.length == 0) return nil;
+    NSString *one = [s stringByReplacingOccurrencesOfString:@"[\r\n]+"
+                                                 withString:@" "
+                                                    options:NSRegularExpressionSearch
+                                                      range:NSMakeRange(0, s.length)];
+    one = [one stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (one.length > max) one = [[one substringToIndex:max] stringByAppendingString:@"…"];
+    return one;
+}
+
+@interface AxsNotchIslandNotificationModule : AxsNotchIslandEventModule
+@end
+@implementation AxsNotchIslandNotificationModule
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        self.moduleID = @"notification"; self.moduleTitle = @"通知进刘海";
+        self.cardKind = ANICardKindAlert;
+        // 无系统通知/轮询，完全由 banner hook 驱动。
+    }
+    return self;
+}
+
+// 两个实验开关任一开启即启用镜像（“通知弹窗进刘海”与“通知进刘海”当前共用镜像）。
+- (BOOL)ani_isEnabled {
+    return [AxsNotchIslandKeys boolForKey:ANIKeyExpNotifNotch]
+        || [AxsNotchIslandKeys boolForKey:ANIKeyExpAlertNotch];
+}
+
+- (void)ani_start {
+    [super ani_start];
+    [self installBannerHook];
+}
+
+- (void)installBannerHook {
+    if (g_ani_bannerHookInstalled) return;
+    @synchronized ([AxsNotchIslandNotificationModule class]) {
+        if (g_ani_bannerHookInstalled) return;
+        Class cls = NSClassFromString(@"SBNotificationBannerDestination");
+        SEL sel = NSSelectorFromString(@"postNotificationRequest:");
+        if (!cls || !sel) {
+            ANILogAlways(@"notification hook: SBNotificationBannerDestination/postNotificationRequest: 不存在，镜像不可用");
+            return;
+        }
+        Method m = class_getInstanceMethod(cls, sel);
+        if (!m) {
+            ANILogAlways(@"notification hook: 未找到实例方法 postNotificationRequest:");
+            return;
+        }
+        g_ani_origBannerPost = method_getImplementation(m);
+        g_ani_origBannerPostFn = (void (*)(id, SEL, id))g_ani_origBannerPost;
+        method_setImplementation(m, (IMP)ani_bannerPostHook);
+        g_ani_bannerHookInstalled = YES;
+        ANILogAlways(@"notification hook: 已安装 SBNotificationBannerDestination postNotificationRequest:");
+    }
+}
+
+// hook 回调（C 函数）：先放行原实现，保证系统横幅与通知中心完全不受影响，再镜像。
+static void ani_bannerPostHook(id self, SEL _cmd, id request) {
+    if (g_ani_origBannerPostFn) {
+        g_ani_origBannerPostFn(self, _cmd, request);
+    }
+    @try {
+        [AxsNotchIslandNotificationModule handleIncomingRequest:request];
+    } @catch (NSException *e) {
+        ANILog(@"notification mirror exception: %@", e);
+    }
+}
+
++ (void)handleIncomingRequest:(id)request {
+    // hook 全局常驻，回调内再次门控总开关与子开关，关闭后绝不弹卡。
+    if (![AxsNotchIslandKeys boolForKey:ANIKeyEnabled]) return;
+    BOOL on = [AxsNotchIslandKeys boolForKey:ANIKeyExpNotifNotch]
+           || [AxsNotchIslandKeys boolForKey:ANIKeyExpAlertNotch];
+    if (!on || !request) return;
+
+    id content = ani_notifContent(request);
+    NSString *title = ani_notifString(content, @"title");
+    NSString *body = ani_notifString(content, @"body");
+    NSString *subtitle = ani_notifString(content, @"subtitle");
+    NSString *bundleID = ani_notifBundleID(request, content);
+    NSString *ident = ani_notifString(request, @"identifier");
+    if (ident.length == 0) ident = ani_notifString(content, @"threadIdentifier");
+
+    NSString *displayTitle = title.length ? title : (subtitle.length ? subtitle : @"新通知");
+    NSString *displayBody = body.length ? body : subtitle;
+    NSString *dedup = ident.length ? ident
+                                    : [NSString stringWithFormat:@"%@|%@", displayTitle, displayBody ?: @""];
+
+    // 3 秒内同一通知（含系统重复投递/更新）只镜像一次。
+    NSDate *now = [NSDate date];
+    @synchronized ([AxsNotchIslandNotificationModule class]) {
+        if (!g_ani_recentNotif) g_ani_recentNotif = [NSMutableDictionary dictionary];
+        NSDate *last = g_ani_recentNotif[dedup];
+        if (last && [now timeIntervalSinceDate:last] < 3.0) return;
+        g_ani_recentNotif[dedup] = now;
+        if (g_ani_recentNotif.count > 40) {
+            // 简单清理：删掉最早的若干条。
+            NSArray *sorted = [g_ani_recentNotif.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *k1, NSString *k2) {
+                return [g_ani_recentNotif[k1] compare:g_ani_recentNotif[k2]];
+            }];
+            for (NSString *oldKey in [sorted subarrayWithRange:NSMakeRange(0, sorted.count - 30)]) {
+                [g_ani_recentNotif removeObjectForKey:oldKey];
+            }
+        }
+    }
+
+    NSString *detail = nil;
+    if (bundleID.length) {
+        detail = [AxsNotchIslandModuleBase ani_appNameForBundleID:bundleID];
+        if (detail.length == 0) detail = bundleID;
+    }
+
+    ANILogAlways(@"notification mirror title=%@ bodyLen=%lu bundle=%@",
+                 displayTitle, (unsigned long)displayBody.length, bundleID ?: @"-");
+
+    NSString *sub = ani_truncateOneLine(displayBody, 60);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        AxsNotchIslandCard *card = [AxsNotchIslandCard cardWithKind:ANICardKindAlert
+                                                          moduleID:@"notification"
+                                                       identifier:@"banner"];
+        card.title = displayTitle;
+        card.subtitle = sub;
+        card.detail = detail;
+        card.persistent = NO;
+        card.transientDuration = 3.5;
+        card.priority = 90;
+        card.actionBundleID = bundleID;
+        [[AxsNotchIslandBus sharedBus] ani_presentTransientCard:card duration:3.5];
+    });
+}
+
+@end
+
 #pragma mark - 工厂
 
 @implementation AxsNotchIslandEventModules
@@ -700,6 +969,8 @@ static void ani_darwinTrampoline(CFNotificationCenterRef center, void *observer,
         [[AxsNotchIslandBiometricModule alloc] init],
         [[AxsNotchIslandGreetingModule alloc] init],
         [[AxsNotchIslandUpdateModule alloc] init],
+        [[AxsNotchIslandClipboardModule alloc] init],
+        [[AxsNotchIslandNotificationModule alloc] init],
     ];
 }
 
