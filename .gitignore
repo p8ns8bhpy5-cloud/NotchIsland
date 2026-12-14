@@ -12,3 +12,4 @@ debroot/
 *.swp
 *~
 __pycache__/
+ci-artifact/
