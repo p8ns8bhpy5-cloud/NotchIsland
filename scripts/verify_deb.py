@@ -56,9 +56,15 @@ def open_tar(body, name):
 # ---------- Mach-O ----------
 CPU_TYPE_ARM64 = 0x0100000C
 CPU_SUBTYPE_ARM64E = 2
+# arm64e 切片的 cpusubtype 常带 CPU_SUBTYPE_ARM64E_PTR_AUTH_MASK(0x80000000)
+# 指针认证标志（如 0x80000002），比较前必须掩码掉高位。
+CPU_SUBTYPE_MASK = 0x00FFFFFF
+
+def _norm_subtype(cs):
+    return cs & CPU_SUBTYPE_MASK
 
 def fat_slices(data):
-    """返回 [(cputype, cpusubtype, offset, size)]，支持 fat(32/64) / thin。"""
+    """返回 [(cputype, cpusubtype(已掩码), offset, size)]，支持 fat(32/64) / thin。"""
     if len(data) < 8:
         return []
     magic_be = struct.unpack(">I", data[:4])[0]
@@ -72,7 +78,7 @@ def fat_slices(data):
             if off + 20 > len(data):
                 break
             ct, cs, fo, sz, _al = struct.unpack(">iiIII", data[off:off+20]); off += 20
-            out.append((ct, cs, fo, sz))
+            out.append((ct, _norm_subtype(cs), fo, sz))
         return out
     # fat 64-bit（大端，fat_arch64 每项 32 字节）
     if magic_be == 0xCAFEBABF:
@@ -83,16 +89,16 @@ def fat_slices(data):
             if off + 32 > len(data):
                 break
             ct, cs, fo, sz, _al, _r = struct.unpack(">iiQQII", data[off:off+32]); off += 32
-            out.append((ct, cs, fo, sz))
+            out.append((ct, _norm_subtype(cs), fo, sz))
         return out
     # thin mach-o 64（小端 magic 0xfeedfacf）
     if magic_le == 0xFEEDFACF:
         ct, cs = struct.unpack("<ii", data[4:12])
-        return [(ct, cs, 0, len(data))]
+        return [(ct, _norm_subtype(cs), 0, len(data))]
     # thin mach-o 32（小端 0xfeedface）
     if magic_le == 0xFEEDFACE:
         ct, cs = struct.unpack("<ii", data[4:12])
-        return [(ct, cs, 0, len(data))]
+        return [(ct, _norm_subtype(cs), 0, len(data))]
     return []
 
 def linked_dylibs(data, slice_off, slice_size):
