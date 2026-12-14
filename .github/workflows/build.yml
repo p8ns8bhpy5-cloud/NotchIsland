@@ -18,22 +18,21 @@ env:
 jobs:
   build:
     name: Build (${{ matrix.build_variant }})
-    runs-on: macos-14
+    runs-on: macos-15
     outputs:
       package_version: ${{ steps.bump.outputs.package_version }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # - build_variant: rootful
+          # 首版只交付 rootless（NathanLR + ElleKit，iPhone13 iOS17）。
           - build_variant: rootless
-          # - build_variant: roothide
 
     steps:
       - name: Setup Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: '15.4'
+          xcode-version: '16.4.0'
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -76,14 +75,61 @@ jobs:
 
       - name: Install Theos dependencies
         run: |
-          brew install ldid dpkg xz
+          brew install ldid dpkg xz python3
           echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+          python3 --version
 
       - name: Build Package
         run: |
           sh build.sh "${{ matrix.build_variant }}"
           echo "=== .deb files ==="
           find ./packages -name "*.deb" -type f
+
+      - name: Verify package layout and hardening
+        run: |
+          set -euo pipefail
+          DEB="$(ls ./packages/*.deb | head -1)"
+          LIST="$(mktemp)"
+          trap 'rm -f "$LIST"' EXIT
+          dpkg-deb -c "$DEB" > "$LIST"
+          echo "=== deb contents ==="
+          cat "$LIST"
+
+          # 本插件只注入 SpringBoard，属普通 tweak，dylib/filter 装在
+          # DynamicLibraries（NathanLR v2 扫描目录），不使用 TweakInject。
+          if ! grep -q 'var/jb/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland.dylib' "$LIST"; then
+            echo "::error::dylib 未安装到 var/jb/Library/MobileSubstrate/DynamicLibraries"
+            exit 1
+          fi
+          if ! grep -q 'var/jb/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland.plist' "$LIST"; then
+            echo "::error::filter plist 未与 dylib 同目录安装"
+            exit 1
+          fi
+          if grep -q 'var/jb/usr/lib/TweakInject/AxsNotchIsland.dylib' "$LIST"; then
+            echo "::error::普通 SpringBoard tweak 不应出现在 TweakInject"
+            exit 1
+          fi
+          if ! grep -q 'var/jb/Library/PreferenceLoader/Preferences/AxsNotchIslandPrefs.plist' "$LIST"; then
+            echo "::error::PreferenceLoader 入口 plist 缺失"
+            exit 1
+          fi
+          if ! grep -q 'var/jb/Library/PreferenceBundles/AxsNotchIslandPrefs.bundle/AxsNotchIslandRoot.plist' "$LIST"; then
+            echo "::error::设置面板 Root.plist 缺失"
+            exit 1
+          fi
+
+          # 纯 runtime 核验：dylib 不得硬链 CydiaSubstrate / libellekit。
+          DYLIB="$(mktemp -d)/AxsNotchIsland.dylib"
+          dpkg-deb --fsys-tarfile "$DEB" | tar -xO ./var/jb/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland.dylib > "$DYLIB"
+          if otool -L "$DYLIB" | grep -qiE 'CydiaSubstrate|libellekit'; then
+            echo "::error::dylib 硬链了 CydiaSubstrate/libellekit，违反纯 runtime 约定"
+            otool -L "$DYLIB"
+            exit 1
+          fi
+          echo "✓ 布局正确（DynamicLibraries + 面板齐全），且未硬链 CydiaSubstrate/libellekit"
+
+          # 复用仓库内 34 项硬核验脚本（纯 Python，无外部依赖）。
+          python3 scripts/verify_deb.py "$DEB"
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
