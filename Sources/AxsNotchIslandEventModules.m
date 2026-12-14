@@ -59,10 +59,44 @@ static id ani_moduleForID(NSString *moduleID) {
 //   selName    : 实例方法 selector
 //   hookIMP    : 替换用 C 函数 IMP（签名必须与原方法一致）
 //   origFnPtr  : 出参，保存原 IMP 的函数指针（调用方用静态变量持有）
-// 返回 YES 表示本次安装成功（或此前已安装）；NO 表示类/方法不存在或异常。
+//   expectedArgCount : 期望的总参数数（含 self/_cmd）。无参方法=2，一个参数=3，
+//                      两个参数=4；传 -1 表示不校验。签名不符则跳过，绝不硬 hook，
+//                      避免调用约定错配导致 EXC_BAD_ACCESS 把 SpringBoard 打崩进安全模式。
+// 返回 YES 表示本次安装成功（或此前已安装）；NO 表示类/方法不存在、签名不符或异常。
+// 严格类型编码校验（对齐 DynamicSeth inject_island.m 的三重校验）：
+// 系统方法的完整 type encoding 形如 "v24@0:8f16"（返回值+self+_cmd+参数）。
+// 这里只比对“参数部分”（跳过前两个 @0:8 之后的参数编码），并容忍编码里的
+// 长度/对齐数字差异（不同 SDK 版本可能带不同 frame 大小数字）。
+static BOOL ani_typeEncArgsMatch(const char *actual, const char *expectedArgs) {
+    if (!actual || !expectedArgs) return YES; // 未提供期望则不校验
+    // 跳过返回类型与 self/_cmd：找到第二个 ':' 之后的部分。
+    const char *p = actual;
+    int colonCount = 0;
+    while (*p && colonCount < 2) { if (*p == ':') colonCount++; p++; }
+    // 归一化：去掉所有数字（长度/对齐），只保留类型字符。
+    NSMutableString *a = [NSMutableString string];
+    for (const char *q = p; *q; q++) {
+        if (*q >= '0' && *q <= '9') continue;
+        [a appendFormat:@"%c", *q];
+    }
+    NSMutableString *e = [NSMutableString string];
+    for (const char *q = expectedArgs; *q; q++) {
+        if (*q >= '0' && *q <= '9') continue;
+        [e appendFormat:@"%c", *q];
+    }
+    return [a isEqualToString:e];
+}
+
 static BOOL ani_hookInstanceMethod(NSString *className, NSString *selName,
-                                    IMP hookIMP, void **origFnPtr) {
+                                    IMP hookIMP, void **origFnPtr,
+                                    NSInteger expectedArgCount,
+                                    const char *expectedArgTypes) {
     if (className.length == 0 || selName.length == 0 || hookIMP == NULL) return NO;
+    // 崩溃熔断：上次启动疑似因 hook 崩溃，本次全局跳过所有私有方法 hook。
+    if (axs_notchisland_hooksDisabled()) {
+        ANILogAlways(@"hook skipped (crashguard): %@ %@", className, selName);
+        return NO;
+    }
     @try {
         Class cls = NSClassFromString(className);
         if (!cls) {
@@ -75,12 +109,26 @@ static BOOL ani_hookInstanceMethod(NSString *className, NSString *selName,
             ANILogAlways(@"hook skip: %@ %@ not found", className, selName);
             return NO;
         }
+        // 签名校验 1：参数个数（含 self/_cmd）必须与 replacement 一致。
+        unsigned int argCount = method_getNumberOfArguments(m);
+        const char *typeEnc = method_getTypeEncoding(m) ?: "";
+        if (expectedArgCount >= 0 && (NSInteger)argCount != expectedArgCount) {
+            ANILogAlways(@"hook skip: %@ %@ argCount=%u expected=%ld types=%s（参数个数不符，跳过以防崩溃）",
+                         className, selName, argCount, (long)expectedArgCount, typeEnc);
+            return NO;
+        }
+        // 签名校验 2：参数类型编码必须匹配（float/BOOL/id/block 等），防止 ABI 错配。
+        if (expectedArgTypes && !ani_typeEncArgsMatch(typeEnc, expectedArgTypes)) {
+            ANILogAlways(@"hook skip: %@ %@ types=%s expectedArgs=%s（类型编码不符，跳过以防崩溃）",
+                         className, selName, typeEnc, expectedArgTypes);
+            return NO;
+        }
         IMP orig = method_getImplementation(m);
         // 若该方法已被本插件 hook 过（orig 已是我们的 hook），不重复安装。
         if (orig == hookIMP) return YES;
         if (origFnPtr) *origFnPtr = (void *)orig;
         method_setImplementation(m, hookIMP);
-        ANILogAlways(@"hook installed: %@ %@", className, selName);
+        ANILogAlways(@"hook installed: %@ %@ args=%u types=%s", className, selName, argCount, typeEnc);
         return YES;
     } @catch (NSException *e) {
         ANILogAlways(@"hook install exception %@ %@: %@ reason=%@",
@@ -125,17 +173,28 @@ static void ani_dispatchMain(dispatch_block_t block) {
 // C hook 回调统一分发：按 moduleID 取模块实例，调用 ani_handleHookEvent:payload:。
 // 模块内部自行判断开关；这里只做响应检查与异常兜底，保证 hook 回调绝不影响原 IMP。
 static void ani_dispatchHookEvent(NSString *moduleID, NSString *event, id payload) {
-    @try {
-        id module = ani_moduleForID(moduleID);
-        if (!module) return;
-        if ([module respondsToSelector:@selector(ani_handleHookEvent:payload:)]) {
-            ((void (*)(id, SEL, id, id))objc_msgSend)(module,
-                                                     @selector(ani_handleHookEvent:payload:),
-                                                     event, payload);
+    // 统一在主线程执行模块 handler：系统 hook 回调可能来自蓝牙/截图等后台队列，
+    // 而 handler 最终会操作 UIKit 卡片，后台线程碰 UI 会触发崩溃。
+    // 用 async 不阻塞原方法（replacement 已先放行原 IMP），避免在系统调用栈里重入。
+    void (^work)(void) = ^{
+        @try {
+            id module = ani_moduleForID(moduleID);
+            if (!module) return;
+            if ([module respondsToSelector:@selector(ani_handleHookEvent:payload:)]) {
+                ((void (*)(id, SEL, id, id))objc_msgSend)(module,
+                                                         @selector(ani_handleHookEvent:payload:),
+                                                         event, payload);
+            }
+        } @catch (NSException *e) {
+            ANILogAlways(@"hook event dispatch %@/%@ exception: %@ reason=%@",
+                         moduleID, event, NSStringFromClass([e class]), e.reason);
         }
-    } @catch (NSException *e) {
-        ANILogAlways(@"hook event dispatch %@/%@ exception: %@ reason=%@",
-                     moduleID, event, NSStringFromClass([e class]), e.reason);
+    };
+    if ([NSThread isMainThread]) {
+        // 已在主线程也异步投递，避免在系统方法调用栈内同步重入卡片/总线逻辑。
+        dispatch_async(dispatch_get_main_queue(), work);
+    } else {
+        dispatch_async(dispatch_get_main_queue(), work);
     }
 }
 
@@ -225,12 +284,21 @@ static void ani_darwinTrampoline(CFNotificationCenterRef center, void *observer,
                  self.moduleID, [self ani_isEnabled],
                  (unsigned long)self.notificationNames.count,
                  (unsigned long)self.darwinNames.count, self.pollInterval);
-    @try {
-        [self ani_installHooks];
-    } @catch (NSException *e) {
-        ANILogAlways(@"module %@ installHooks exception: %@ reason=%@",
-                     self.moduleID, NSStringFromClass([e class]), e.reason);
-    }
+    // hook 延迟到 SpringBoard 启动稳定后（3s）在主线程安装：避免在 SB 早期初始化阶段
+    // hook 到立即被调用的方法、一旦签名/IMP 有误会直接把 SB 打崩进安全模式。
+    // 延迟期间功能只是“暂不弹卡”，不会崩溃；各模块内部有幂等标志，重复触发安全。
+    __weak typeof(self) weakHookSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakHookSelf) strongSelf = weakHookSelf;
+        if (!strongSelf || !strongSelf.started) return;
+        @try {
+            [strongSelf ani_installHooks];
+        } @catch (NSException *e) {
+            ANILogAlways(@"module %@ installHooks exception: %@ reason=%@",
+                         strongSelf.moduleID, NSStringFromClass([e class]), e.reason);
+        }
+    });
     @try {
         [self ani_onStart];
     } @catch (NSException *e) {
@@ -342,9 +410,10 @@ static void (*g_ani_origVolumeHUD)(id, SEL, float) = NULL;
 static BOOL g_ani_volumeHookInstalled = NO;
 
 static void ani_volumeHUDHook(id self, SEL _cmd, float volume) {
-    // 先快照投递，再无条件放行原实现（系统音量 HUD 必须正常显示）。
-    ani_dispatchHookEvent(@"volume", @"volumeHUD", @(volume));
+    // 先无条件放行原实现（系统音量 HUD 必须正常显示），再做我们的快照，
+    // 确保即使快照逻辑异常也绝不影响系统行为。
     if (g_ani_origVolumeHUD) g_ani_origVolumeHUD(self, _cmd, volume);
+    ani_dispatchHookEvent(@"volume", @"volumeHUD", @(volume));
 }
 
 @interface AxsNotchIslandVolumeModule : AxsNotchIslandEventModule
@@ -371,7 +440,8 @@ static void ani_volumeHUDHook(id self, SEL _cmd, float volume) {
     g_ani_volumeHookInstalled = ani_hookInstanceMethod(@"SBVolumeControl",
                                                        @"_presentVolumeHUDWithVolume:",
                                                        (IMP)ani_volumeHUDHook,
-                                                       (void **)&g_ani_origVolumeHUD);
+                                                       (void **)&g_ani_origVolumeHUD,
+                                                       3, "f"); // self,_cmd,float
 }
 - (void)ani_onStart {
     // 启动时主动读一次当前音量，避免首帧无卡。
@@ -793,8 +863,8 @@ static void ani_volumeHUDHook(id self, SEL _cmd, float volume) {
 static void (*g_ani_origRingerHUD)(id, SEL, BOOL) = NULL;
 static BOOL g_ani_ringerHookInstalled = NO;
 static void ani_ringerHUDHook(id self, SEL _cmd, BOOL fromMuteSwitch) {
-    ani_dispatchHookEvent(@"ringer", @"ringerHUD", @(fromMuteSwitch));
     if (g_ani_origRingerHUD) g_ani_origRingerHUD(self, _cmd, fromMuteSwitch);
+    ani_dispatchHookEvent(@"ringer", @"ringerHUD", @(fromMuteSwitch));
 }
 
 @interface AxsNotchIslandRingerModule : AxsNotchIslandEventModule
@@ -818,7 +888,8 @@ static void ani_ringerHUDHook(id self, SEL _cmd, BOOL fromMuteSwitch) {
     g_ani_ringerHookInstalled = ani_hookInstanceMethod(@"SBRingerControl",
                                                      @"activateRingerHUDFromMuteSwitch:",
                                                      (IMP)ani_ringerHUDHook,
-                                                     (void **)&g_ani_origRingerHUD);
+                                                     (void **)&g_ani_origRingerHUD,
+                                                     3, "B"); // self,_cmd,BOOL
 }
 - (void)ani_handleRingerHUD {
     BOOL muted = [self currentMuted];
@@ -857,12 +928,12 @@ static void (*g_ani_origBtDisconnected)(id, SEL, id) = NULL;
 static BOOL g_ani_btHookInstalled = NO;
 
 static void ani_btConnectedHook(id self, SEL _cmd, id device) {
-    ani_dispatchHookEvent(@"bluetooth", @"btConnected", device);
     if (g_ani_origBtConnected) g_ani_origBtConnected(self, _cmd, device);
+    ani_dispatchHookEvent(@"bluetooth", @"btConnected", device);
 }
 static void ani_btDisconnectedHook(id self, SEL _cmd, id device) {
-    ani_dispatchHookEvent(@"bluetooth", @"btDisconnected", device);
     if (g_ani_origBtDisconnected) g_ani_origBtDisconnected(self, _cmd, device);
+    ani_dispatchHookEvent(@"bluetooth", @"btDisconnected", device);
 }
 
 @interface AxsNotchIslandBluetoothModule : AxsNotchIslandEventModule
@@ -885,22 +956,11 @@ static void ani_btDisconnectedHook(id self, SEL _cmd, id device) {
     return self;
 }
 - (void)ani_installHooks {
-    if (g_ani_btHookInstalled) return;
-    // BluetoothManager 是私有类，方法名在不同 iOS 版本有差异，逐个尝试，成功一个即标记。
-    BOOL ok1 = ani_hookInstanceMethod(@"BluetoothManager", @"bluetoothDeviceConnectedSkibidi:",
-                                      (IMP)ani_btConnectedHook, (void **)&g_ani_origBtConnected);
-    BOOL ok2 = ani_hookInstanceMethod(@"BluetoothManager", @"bluetoothDeviceDisconnected:",
-                                      (IMP)ani_btDisconnectedHook, (void **)&g_ani_origBtDisconnected);
-    // 样本混淆名在真机未必存在；再尝试标准/历史 selector。
-    if (!ok1) {
-        ani_hookInstanceMethod(@"BluetoothManager", @"deviceConnected:",
-                               (IMP)ani_btConnectedHook, (void **)&g_ani_origBtConnected);
-    }
-    if (!ok2) {
-        ani_hookInstanceMethod(@"BluetoothManager", @"deviceDisconnected:",
-                               (IMP)ani_btDisconnectedHook, (void **)&g_ani_origBtDisconnected);
-    }
-    g_ani_btHookInstalled = YES; // 无论是否命中都不重复尝试，避免日志刷屏
+    // 严格对齐 DynamicSeth：蓝牙不 hook BluetoothManager（其设备回调 selector 为
+    // 混淆/版本相关，硬 hook 有 ABI 风险），统一走 BluetoothPowerChangedNotification /
+    // BluetoothDeviceConnectSuccessNotification / BluetoothDeviceDisconnectSuccessNotification
+    // 三个系统通知（见 init 中 notificationNames）。此处保留空实现以满足基类生命周期。
+    (void)g_ani_btHookInstalled;
 }
 - (void)ani_handleDevice:(id)device connected:(BOOL)connected {
     NSString *name = nil;
@@ -1107,12 +1167,21 @@ static void ani_btDisconnectedHook(id self, SEL _cmd, id device) {
 @end
 
 #pragma mark - 截图（★hook SBScreenshotManager / SSScreenCapturer，通知兜底）
+// 安全要点：每个 hook 点独立 orig + 独立 replacement，签名严格匹配原方法。
+// saveScreenshotsWithCompletion: 有一个 block 参数；screenshotWindowWillBeDisplayed 无参。
 
 static void (*g_ani_origSaveScreenshots)(id, SEL, id) = NULL;
+static void (*g_ani_origShotWindow)(id, SEL) = NULL;
 static BOOL g_ani_screenshotHookInstalled = NO;
+
+// 先放行原 IMP，再做我们的快照：即使快照逻辑异常也绝不影响系统截图。
 static void ani_saveScreenshotsHook(id self, SEL _cmd, id completion) {
-    ani_dispatchHookEvent(@"screenshot", @"screenshot", nil);
     if (g_ani_origSaveScreenshots) g_ani_origSaveScreenshots(self, _cmd, completion);
+    ani_dispatchHookEvent(@"screenshot", @"screenshot", nil);
+}
+static void ani_shotWindowHook(id self, SEL _cmd) {
+    if (g_ani_origShotWindow) g_ani_origShotWindow(self, _cmd);
+    ani_dispatchHookEvent(@"screenshot", @"screenshot", nil);
 }
 
 @interface AxsNotchIslandScreenshotModule : AxsNotchIslandEventModule
@@ -1135,10 +1204,10 @@ static void ani_saveScreenshotsHook(id self, SEL _cmd, id completion) {
     if (g_ani_screenshotHookInstalled) return;
     // SBScreenshotManager saveScreenshotsWithCompletion: 是截图落盘入口，SB 进程内最可靠。
     ani_hookInstanceMethod(@"SBScreenshotManager", @"saveScreenshotsWithCompletion:",
-                           (IMP)ani_saveScreenshotsHook, (void **)&g_ani_origSaveScreenshots);
-    // 部分版本走 SSScreenCapturer 展示截图预览，也 hook 一次作为补充。
+                           (IMP)ani_saveScreenshotsHook, (void **)&g_ani_origSaveScreenshots, 3, "@");
+    // 部分版本走 SSScreenCapturer 展示截图预览（无参方法），独立 orig/replacement。
     ani_hookInstanceMethod(@"SSScreenCapturer", @"screenshotWindowWillBeDisplayed",
-                           (IMP)ani_saveScreenshotsHook, NULL);
+                           (IMP)ani_shotWindowHook, (void **)&g_ani_origShotWindow, 2, NULL);
     g_ani_screenshotHookInstalled = YES;
 }
 - (void)ani_handleScreenshot {
@@ -1153,12 +1222,19 @@ static void ani_saveScreenshotsHook(id self, SEL _cmd, id completion) {
 @end
 
 #pragma mark - 旋转锁（★hook SBOrientationLockManager + Darwin/通知兜底）
+// 安全要点：lock 与 unlock 是两个不同方法，必须各自保存原 IMP、各自 replacement，
+// 绝不能共用 orig（否则 unlock 会错误调用 lock 的实现，导致 SB 异常）。
 
 static void (*g_ani_origRotLock)(id, SEL) = NULL;
+static void (*g_ani_origRotUnlock)(id, SEL) = NULL;
 static BOOL g_ani_rotationHookInstalled = NO;
-static void ani_rotationLockHook(id self, SEL _cmd) {
-    ani_dispatchHookEvent(@"rotation", @"rotationChanged", nil);
+static void ani_rotLockHook(id self, SEL _cmd) {
     if (g_ani_origRotLock) g_ani_origRotLock(self, _cmd);
+    ani_dispatchHookEvent(@"rotation", @"rotationChanged", nil);
+}
+static void ani_rotUnlockHook(id self, SEL _cmd) {
+    if (g_ani_origRotUnlock) g_ani_origRotUnlock(self, _cmd);
+    ani_dispatchHookEvent(@"rotation", @"rotationChanged", nil);
 }
 
 @interface AxsNotchIslandRotationModule : AxsNotchIslandEventModule
@@ -1180,11 +1256,11 @@ static void ani_rotationLockHook(id self, SEL _cmd) {
 }
 - (void)ani_installHooks {
     if (g_ani_rotationHookInstalled) return;
-    // lock/unlock 是用户点控制中心旋转锁的直接入口。
+    // lock/unlock 是用户点控制中心旋转锁的直接入口，各自独立 orig，均无参（argCount=2）。
     ani_hookInstanceMethod(@"SBOrientationLockManager", @"lock",
-                           (IMP)ani_rotationLockHook, (void **)&g_ani_origRotLock);
+                           (IMP)ani_rotLockHook, (void **)&g_ani_origRotLock, 2, NULL);
     ani_hookInstanceMethod(@"SBOrientationLockManager", @"unlock",
-                           (IMP)ani_rotationLockHook, NULL);
+                           (IMP)ani_rotUnlockHook, (void **)&g_ani_origRotUnlock, 2, NULL);
     g_ani_rotationHookInstalled = YES;
 }
 - (void)ani_handleRotationChanged {
@@ -1472,8 +1548,7 @@ static void ani_rotationLockHook(id self, SEL _cmd) {
 
 #pragma mark - 通知镜像（★hook SBNotificationBannerDestination，不拦截系统横幅）
 
-// 全局只安装一次的 hook 原 IMP。
-static IMP g_ani_origBannerPost = NULL;
+// 全局只安装一次的 hook 原 IMP（统一用普通 C 函数指针，避免 IMP/PAC 类型中转）。
 static void (*g_ani_origBannerPostFn)(id, SEL, id) = NULL;
 static BOOL g_ani_bannerHookInstalled = NO;
 // 通知去重：dedupKey -> 最近一次镜像时间。
@@ -1569,26 +1644,26 @@ static NSString *ani_truncateOneLine(NSString *s, NSUInteger max) {
     if (g_ani_bannerHookInstalled) return;
     @synchronized ([AxsNotchIslandNotificationModule class]) {
         if (g_ani_bannerHookInstalled) return;
-        // 用统一安装器；orig 用 IMP 保存后转函数指针。
+        // 用统一安装器，orig 直接写入普通 C 函数指针变量。
         BOOL ok = ani_hookInstanceMethod(@"SBNotificationBannerDestination",
                                          @"postNotificationRequest:",
                                          (IMP)ani_bannerPostHook,
-                                         (void **)&g_ani_origBannerPost);
+                                         (void **)&g_ani_origBannerPostFn, 3, "@");
         if (ok) {
-            g_ani_origBannerPostFn = (void (*)(id, SEL, id))g_ani_origBannerPost;
             g_ani_bannerHookInstalled = YES;
         }
     }
 }
 
 static void ani_bannerPostHook(id self, SEL _cmd, id request) {
+    // 先放行系统横幅，保证通知展示完全不受影响；再做镜像快照。
+    if (g_ani_origBannerPostFn) {
+        g_ani_origBannerPostFn(self, _cmd, request);
+    }
     @try {
         [AxsNotchIslandNotificationModule handleIncomingRequest:request];
     } @catch (NSException *e) {
         ANILog(@"notification mirror exception: %@", e);
-    }
-    if (g_ani_origBannerPostFn) {
-        g_ani_origBannerPostFn(self, _cmd, request);
     }
 }
 

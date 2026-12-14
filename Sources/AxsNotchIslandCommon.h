@@ -21,6 +21,21 @@
 // 安装/致命错误等关键信息始终输出并落盘，便于真机 Console / Filza 排查。
 #define ANILogAlways(...) axs_notchisland_log(YES, __VA_ARGS__)
 
+// =============================================================================
+//  崩溃熔断（crash guard）
+//
+//  若上一次 SpringBoard 启动后在稳定窗口内崩溃（可能由某个私有方法 hook 签名
+//  错配引起），本次启动由 Main.m 置位该全局标志；EventModules 的所有私有方法
+//  hook 安装前检查它，置位时一律跳过 hook（只保留不会因签名错配崩溃的
+//  通知/Darwin/轮询），保证用户能正常进入系统并回传日志。
+//  变量唯一定义在 AxsNotchIslandMain.m，避免 dyld 未定义符号。
+// =============================================================================
+extern BOOL AxsNotchIslandHooksDisabledByCrashGuard;
+
+static inline BOOL axs_notchisland_hooksDisabled(void) {
+    return AxsNotchIslandHooksDisabledByCrashGuard;
+}
+
 #pragma mark - 进程判定
 
 static inline NSString *axs_notchisland_processName(void) {

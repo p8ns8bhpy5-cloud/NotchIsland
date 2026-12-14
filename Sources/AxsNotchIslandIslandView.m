@@ -100,16 +100,38 @@
         case ANIIslandStateIdle:
             return notch;
         case ANIIslandStateCompact: {
+            // 紧凑胶囊：宽度不占满整屏，左右至少各留 44pt 滑动/点击热区，
+            // 避免顶部整条横带吞掉 SpringBoard 桌面左右翻页手势（剪贴板等高频卡
+            // 常驻 Compact 时尤其明显）。宽度取“内容期望宽”与“屏宽-2*44”的较小值。
             CGFloat h = axs_notchisland_compactHeight();
             CGFloat y = CGRectGetMaxY(notch) - 14.0;
-            return CGRectMake(margin, y, b.size.width - margin * 2, h);
+            CGFloat maxW = b.size.width - 88.0; // 左右各留 44pt 穿透区
+            CGFloat desiredW = [self compactDesiredWidth];
+            CGFloat w = MIN(MAX(desiredW, notch.size.width + 24.0), maxW);
+            CGFloat x = (b.size.width - w) / 2.0;
+            return CGRectMake(x, y, w, h);
         }
         case ANIIslandStateExpanded: {
+            // 展开态才使用近全宽卡片（用户主动展开，需容纳标题/正文/按钮）。
             CGFloat h = axs_notchisland_expandedHeight();
             CGFloat y = CGRectGetMaxY(notch) - 14.0;
             return CGRectMake(margin, y, b.size.width - margin * 2, h);
         }
     }
+}
+
+// 紧凑胶囊期望宽度：依据当前卡片标题/副标题长度估算，限制在合理区间。
+- (CGFloat)compactDesiredWidth {
+    CGFloat textW = 0.0;
+    if (self.card) {
+        NSString *t = self.card.title ?: @"";
+        NSString *s = self.card.subtitle ?: @"";
+        NSString *longest = t.length >= s.length ? t : s;
+        // 中文约 15pt/字，英文约 8pt/字，按字符数粗估并加图标/内边距。
+        CGFloat perChar = 13.0;
+        textW = longest.length * perChar + 72.0;
+    }
+    return MAX(150.0, MIN(textW, 300.0));
 }
 
 - (CGFloat)cornerRadiusForState:(ANIIslandState)state {

@@ -20,6 +20,53 @@
 #import "AxsNotchIslandCommon.h"
 #import "AxsNotchIslandLog.h"
 
+// 崩溃熔断标志（定义见 Common.h 注释）。
+BOOL AxsNotchIslandHooksDisabledByCrashGuard = NO;
+
+// 崩溃计数文件：记录“已启动但尚未确认稳定”的次数。
+// 启动时 +1；稳定运行 20s 后清零。若下次启动读到 >=1，说明上次在稳定窗口内崩溃，
+// 本次禁用全部私有方法 hook，避免反复进安全模式。
+static NSString *const kAxsCrashGuardPath = @"/var/mobile/Library/NotchIsland.crashguard.plist";
+
+static NSInteger axs_crashGuardReadCount(void) {
+    @try {
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:kAxsCrashGuardPath];
+        id v = d[@"pendingLaunchCount"];
+        if ([v respondsToSelector:@selector(integerValue)]) return [v integerValue];
+    } @catch (__unused NSException *e) {}
+    return 0;
+}
+
+static void axs_crashGuardWriteCount(NSInteger count) {
+    @try {
+        NSDictionary *d = @{@"pendingLaunchCount": @(count),
+                            @"lastLaunchAt": [NSDate date]};
+        [d writeToFile:kAxsCrashGuardPath atomically:YES];
+        chmod([kAxsCrashGuardPath fileSystemRepresentation], 0666);
+    } @catch (__unused NSException *e) {}
+}
+
+// 启动早期调用：返回 YES 表示检测到上次崩溃，本次应禁用 hook。
+static BOOL axs_crashGuardOnLaunch(void) {
+    NSInteger prev = axs_crashGuardReadCount();
+    if (prev >= 1) {
+        // 上次启动未走到“稳定清零”，判定为崩溃；本次禁用 hook 并累计计数。
+        AxsNotchIslandHooksDisabledByCrashGuard = YES;
+        axs_crashGuardWriteCount(prev + 1);
+        axs_notchisland_log(YES, @"[crashguard] 检测到上次启动未稳定（count=%ld），本次禁用全部私有方法 hook，仅保留通知/轮询", (long)prev);
+        return YES;
+    }
+    // 首次/正常：标记一次待确认。
+    axs_crashGuardWriteCount(1);
+    return NO;
+}
+
+// 稳定运行后调用：清零计数，解除熔断。
+static void axs_crashGuardMarkStable(void) {
+    axs_crashGuardWriteCount(0);
+    axs_notchisland_log(YES, @"[crashguard] SpringBoard 已稳定运行，崩溃计数清零，hook 正常启用");
+}
+
 // =============================================================================
 // 进程级单例锁。
 //
@@ -72,11 +119,18 @@ static void axs_notchisland_entry(void) {
             axs_notchisland_log(YES, @"非 SpringBoard 进程，跳过装配（filter 应只注入 SB）");
             return;
         }
-        axs_notchisland_log(YES, @"constructor 命中 SpringBoard，8 秒后装配");
+        // 崩溃熔断：若上次启动在稳定窗口内崩溃，本次禁用全部私有方法 hook。
+        BOOL hooksDisabled = axs_crashGuardOnLaunch();
+        axs_notchisland_log(YES, @"constructor 命中 SpringBoard，8 秒后装配（crashguard hooksDisabled=%d）", hooksDisabled);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
                        dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             @try {
                 [AxsNotchIslandController axs_notchisland_install];
+                // 装配成功后再稳定运行 20s（合计启动后约 28s），若仍未崩溃则清零计数。
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.0 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    @try { axs_crashGuardMarkStable(); } @catch (__unused NSException *e) {}
+                });
             } @catch (NSException *e) {
                 axs_notchisland_log(YES, @"install 顶层异常: %@", e);
             }
