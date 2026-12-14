@@ -119,6 +119,57 @@ def linked_dylibs(data, slice_off, slice_size):
         p += cmdsize
     return libs
 
+def undefined_internal_symbols(data, slice_off, slice_size):
+    """解析某切片 LC_SYMTAB，返回【未定义 N_UNDF】且属于本模块命名空间的符号名。
+
+    用于拦截“只 extern 声明、漏写定义”的全局变量/函数：这类符号在
+    -undefined dynamic_lookup 下链接期不报错，但运行时是 non-lazy GOT 绑定，
+    dyld 加载 dylib 时解析不到会直接导致镜像加载失败（插件完全不注入）。
+    """
+    base = slice_off
+    if base + 32 > len(data):
+        return []
+    magic = struct.unpack("<I", data[base:base+4])[0]
+    if magic != 0xFEEDFACF:
+        return []
+    ncmds = struct.unpack("<I", data[base+16:base+20])[0]
+    p = base + 32
+    symoff = nsyms = stroff = None
+    for _ in range(ncmds):
+        if p + 8 > len(data):
+            break
+        cmd, cmdsize = struct.unpack("<II", data[p:p+8])
+        if cmd == 0x2:  # LC_SYMTAB
+            symoff, nsyms, stroff, _strsize = struct.unpack("<IIII", data[p+8:p+24])
+            break
+        if cmdsize <= 0:
+            break
+        p += cmdsize
+    if symoff is None or stroff is None:
+        return []
+    sym_base = base + symoff
+    str_base = base + stroff
+    out = []
+    for i in range(nsyms):
+        e = sym_base + i * 16  # nlist_64 = 16 字节
+        if e + 8 > len(data):
+            break
+        n_strx, n_type, _n_sect, _n_desc = struct.unpack("<IBBH", data[e:e+8])
+        if n_strx == 0:
+            continue
+        if (n_type & 0x0E) != 0x00:  # N_TYPE != N_UNDF
+            continue
+        name_start = str_base + n_strx
+        if name_start >= len(data):
+            continue
+        end = data.find(b"\x00", name_start)
+        if end == -1:
+            continue
+        name = data[name_start:end].decode("utf-8", "replace")
+        if ("AxsNotchIsland" in name) or ("axs_notchisland_" in name):
+            out.append(name)
+    return sorted(set(out))
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("deb")
@@ -208,11 +259,15 @@ def main():
         check("fat 含 arm64e", any(ct == CPU_TYPE_ARM64 and cs == CPU_SUBTYPE_ARM64E for ct, cs, _, _ in slices))
 
         all_libs = []
+        internal_undef = []
         for ct, cs, fo, sz in slices:
             all_libs += linked_dylibs(dylib_bytes, fo, sz)
+            internal_undef += undefined_internal_symbols(dylib_bytes, fo, sz)
         bad = [l for l in all_libs if "CydiaSubstrate" in l or "libellekit" in l or "Substrate" in l]
         check("不硬链 CydiaSubstrate/libellekit", not bad, str(bad))
         check("链接系统 UIKit/Foundation", any("UIKit" in l for l in all_libs))
+        check("无缺失定义的内部符号(防 dyld 加载失败)", not internal_undef,
+              "undefined=" + ",".join(internal_undef))
 
         # 5. 关键类与私有 API 字符串
         blob = dylib_bytes

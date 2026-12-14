@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import "AxsNotchIslandLog.h"
 
 // =============================================================================
 //  AxsNotchIslandCommon.h — 日志 / 进程 / 几何 / 动态解析等公共工具
@@ -12,17 +13,13 @@
 
 #pragma mark - 日志
 
-// 由 Controller 在启动与配置变更时写入；默认 NO，避免真机刷屏。
-extern BOOL axs_notchisland_debugLogEnabled;
+// 详细日志开关 axs_notchisland_debugLogEnabled 的 extern 声明与文件日志函数
+// 均在 AxsNotchIslandLog.h / .m（全局变量唯一定义在 .m，避免未定义符号导致
+// dyld 加载失败）。宏统一走 axs_notchisland_log：同时 NSLog + 写文件。
+#define ANILog(...) axs_notchisland_log(NO, __VA_ARGS__)
 
-#define ANILog(...) do { \
-    if (axs_notchisland_debugLogEnabled) { \
-        NSLog(@"[NotchIsland] " __VA_ARGS__); \
-    } \
-} while (0)
-
-// 安装/致命错误等关键信息始终输出，便于真机 Console 排查。
-#define ANILogAlways(...) NSLog(@"[NotchIsland] " __VA_ARGS__)
+// 安装/致命错误等关键信息始终输出并落盘，便于真机 Console / Filza 排查。
+#define ANILogAlways(...) axs_notchisland_log(YES, __VA_ARGS__)
 
 #pragma mark - 进程判定
 

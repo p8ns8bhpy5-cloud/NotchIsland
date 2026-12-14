@@ -13,16 +13,29 @@
 #import <UIKit/UIKit.h>
 #import "AxsNotchIslandController.h"
 #import "AxsNotchIslandCommon.h"
+#import "AxsNotchIslandLog.h"
 
 __attribute__((constructor))
 static void axs_notchisland_entry(void) {
     @autoreleasepool {
+        // 最早期落盘：只要 dylib 被 dyld 成功加载，就会留下“加载头”。
+        // 若 Filza 里连这个文件都没有，说明 dylib 未被注入/加载（签名、路径、符号问题）。
+        @try {
+            axs_notchisland_logBootHeader();
+        } @catch (__unused NSException *e) {}
+
         if (!axs_notchisland_isSpringBoardProc()) {
+            axs_notchisland_log(YES, @"非 SpringBoard 进程，跳过装配（filter 应只注入 SB）");
             return;
         }
+        axs_notchisland_log(YES, @"constructor 命中 SpringBoard，8 秒后装配");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
                        dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            [AxsNotchIslandController axs_notchisland_install];
+            @try {
+                [AxsNotchIslandController axs_notchisland_install];
+            } @catch (NSException *e) {
+                axs_notchisland_log(YES, @"install 顶层异常: %@", e);
+            }
         });
     }
 }

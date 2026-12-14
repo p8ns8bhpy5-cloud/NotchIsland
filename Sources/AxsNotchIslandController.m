@@ -96,15 +96,17 @@
 
 - (void)applyEnabledState {
     BOOL enabled = [AxsNotchIslandKeys boolForKey:ANIKeyEnabled];
+    ANILogAlways(@"applyEnabledState enabled=%d running=%d", enabled, self.running);
     if (enabled && !self.running) {
         self.running = YES;
         [self.window ani_install];
         for (id<AxsNotchIslandModule> m in self.modules) {
             @try {
                 if ([m ani_isEnabled]) [m ani_start];
+                else ANILog(@"module %@ disabled by config", [m ani_moduleIdentifier]);
             } @catch (NSException *e) { ANILogAlways(@"start %@ failed: %@", [m ani_moduleIdentifier], e); }
         }
-        ANILogAlways(@"running started");
+        ANILogAlways(@"running started：刘海窗口与模块已启动");
     } else if (!enabled && self.running) {
         self.running = NO;
         for (id<AxsNotchIslandModule> m in self.modules) {
@@ -112,6 +114,9 @@
         }
         self.window.hidden = YES;
         ANILogAlways(@"running stopped");
+    } else if (!enabled) {
+        // 首次装配且总开关关闭：明确提示，避免“装了没反应”误判为加载失败。
+        ANILogAlways(@"总开关 enabled=NO：刘海不显示。请在 设置→刘海灵动岛 打开“启用刘海灵动岛”并注销 SpringBoard。");
     }
 }
 

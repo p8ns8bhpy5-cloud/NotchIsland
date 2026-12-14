@@ -1,5 +1,6 @@
 #import "AxsNotchIslandRootListController.h"
 #import "AxsNotchIslandPreferences.h"
+#import "AxsNotchIslandLog.h"
 #import <Preferences/PSSpecifier.h>
 #import <UIKit/UIKit.h>
 #import "AxsNotchIslandSliderCell.h"
@@ -139,6 +140,79 @@ static NSArray<NSString *> *kANICalibrationKeys(void) {
     CFNotificationCenterPostNotification(
         CFNotificationCenterGetDarwinNotifyCenter(),
         (__bridge CFStringRef)kANIConfigChangedNotification, NULL, NULL, YES);
+}
+
+#pragma mark - 诊断日志：Filza 直达 / 分享 / 复制路径 / 清空
+
+- (NSString *)axs_notchisland_logPath {
+    NSString *p = axs_notchisland_logFilePath();
+    return p.length ? p : @"/var/mobile/Library/NotchIsland.log";
+}
+
+- (void)axs_notchisland_showAlertTitle:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+// 在 Filza 中直接打开日志文件；未安装 Filza 时给出手动路径并可复制。
+- (void)axs_notchisland_openLogInFilza:(id)sender {
+    NSString *path = [self axs_notchisland_logPath];
+    // Filza URL scheme：filza://view/<绝对路径>
+    NSString *encoded = [path stringByAddingPercentEncodingWithAllowedCharacters:
+                         [NSCharacterSet URLPathAllowedCharacterSet]] ?: path;
+    NSURL *filzaURL = [NSURL URLWithString:[@"filza://view/" stringByAppendingString:encoded]];
+    [[UIApplication sharedApplication] openURL:filzaURL options:@{} completionHandler:^(BOOL success) {
+        if (success) return;
+        // 兜底：尝试 filza://open/
+        NSURL *alt = [NSURL URLWithString:[@"filza://open/" stringByAppendingString:encoded]];
+        [[UIApplication sharedApplication] openURL:alt options:@{} completionHandler:^(BOOL ok2) {
+            if (ok2) return;
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"未检测到 Filza"
+                message:[NSString stringWithFormat:@"请用文件管理器手动打开日志：\n%@", path]
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"复制路径" style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *a) {
+                    [UIPasteboard generalPasteboard].string = path;
+                }]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+        }];
+    }];
+}
+
+// 用系统分享面板导出日志文件（AirDrop / 微信 / 邮件 / 存到文件等）。
+- (void)axs_notchisland_shareLog:(id)sender {
+    NSString *path = [self axs_notchisland_logPath];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:path]) {
+        [self axs_notchisland_showAlertTitle:@"暂无日志"
+            message:@"还没有生成日志。请先打开“启用刘海灵动岛”并注销 SpringBoard，再回到这里导出。"];
+        return;
+    }
+    NSURL *fileURL = [NSURL fileURLWithPath:path];
+    UIActivityViewController *vc = [[UIActivityViewController alloc] initWithActivityItems:@[fileURL]
+                                                                     applicationActivities:nil];
+    vc.popoverPresentationController.sourceView = self.view;
+    vc.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds),
+                                                             CGRectGetMaxY(self.view.bounds) - 40, 1, 1);
+    [self presentViewController:vc animated:YES completion:nil];
+}
+
+- (void)axs_notchisland_copyLogPath:(id)sender {
+    NSString *path = [self axs_notchisland_logPath];
+    [UIPasteboard generalPasteboard].string = path;
+    [self axs_notchisland_showAlertTitle:@"路径已复制"
+        message:[NSString stringWithFormat:@"日志文件路径：\n%@\n\n可用 Filza 直接打开，或在电脑上通过文件管理读取。", path]];
+}
+
+- (void)axs_notchisland_clearLog:(id)sender {
+    NSString *path = [self axs_notchisland_logPath];
+    BOOL ok = axs_notchisland_clearLogFile();
+    [self axs_notchisland_showAlertTitle:ok ? @"日志已清空" : @"清空失败"
+        message:ok ? [NSString stringWithFormat:@"已清空：\n%@\n\n之后的新日志会重新写入。", path]
+                   : @"无法写入日志文件，请检查文件权限或用 Filza 手动删除后重试。"];
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell
