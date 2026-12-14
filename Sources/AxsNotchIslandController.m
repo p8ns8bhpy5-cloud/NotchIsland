@@ -11,14 +11,27 @@
 #import "AxsNotchIslandCallModule.h"
 #import "AxsNotchIslandEventModules.h"
 
+// 面板“显示测试卡片”按钮 post 的 Darwin 通知（与 Prefs 侧常量一致）。
+static NSString *const kANITestCardNotification = @"com.axs.notchisland.testCard";
+
 @interface AxsNotchIslandController () <AxsNotchIslandBusDelegate>
 @property (nonatomic, strong) AxsNotchIslandWindow *window;
 @property (nonatomic, strong) NSArray<id<AxsNotchIslandModule>> *modules;
 @property (nonatomic, assign) BOOL assembled;
 @property (nonatomic, assign) BOOL running;
+- (void)showTestCard;
 @end
 
 @implementation AxsNotchIslandController
+
+static void axs_notchisland_testCardDarwinTrampoline(CFNotificationCenterRef center, void *observer,
+                                                      CFStringRef name, const void *object, CFDictionaryRef info) {
+    AxsNotchIslandController *controller = (__bridge AxsNotchIslandController *)observer;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try { [controller showTestCard]; }
+        @catch (NSException *e) { ANILogAlways(@"showTestCard exception: %@", e); }
+    });
+}
 
 + (instancetype)sharedController {
     static AxsNotchIslandController *instance;
@@ -82,6 +95,14 @@
                                                  name:AxsNotchIslandPreferencesChanged
                                                object:nil];
 
+    // 4.1) 面板“显示测试卡片”：Darwin 通知 → 主线程弹一张瞬时卡（不依赖真实事件）。
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    (__bridge const void *)self,
+                                    axs_notchisland_testCardDarwinTrampoline,
+                                    (__bridge CFStringRef)kANITestCardNotification,
+                                    NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+
     // 5) 按当前开关启动
     [self applyEnabledState];
     ANILogAlways(@"assemble done, modules=%lu", (unsigned long)modules.count);
@@ -118,6 +139,31 @@
         // 首次装配且总开关关闭：明确提示，避免“装了没反应”误判为加载失败。
         ANILogAlways(@"总开关 enabled=NO：刘海不显示。请在 设置→刘海灵动岛 打开“启用刘海灵动岛”并注销 SpringBoard。");
     }
+}
+
+#pragma mark - 面板测试卡片（自验证刘海窗口/渲染/位置）
+
+- (void)showTestCard {
+    // 若总开关未开，先把窗口装起来，保证测试卡可见；不回写用户偏好。
+    if (!self.running) {
+        ANILogAlways(@"测试卡片：检测到总开关未开启，临时装配窗口用于预览（不修改设置）");
+        self.running = YES;
+        [self.window ani_install];
+    }
+    AxsNotchIslandCard *card = [AxsNotchIslandCard cardWithKind:ANICardKindAlert
+                                                      moduleID:@"__test__"
+                                                   identifier:@"test-card"];
+    card.title = @"刘海灵动岛 · 测试";
+    card.subtitle = @"如果你能看到这张胶囊，说明插件已成功加载并显示";
+    card.detail = @"点按可展开 / 收起，4 秒后自动消失";
+    card.persistent = NO;
+    card.transientDuration = 4.0;
+    card.priority = 999;
+    card.wantsExpanded = NO;
+    card.timestamp = [NSDate date];
+    [[AxsNotchIslandBus sharedBus] ani_presentTransientCard:card duration:4.0];
+    ANILogAlways(@"测试卡片已推送（window hidden=%d, keyWindow=%@）",
+                 self.window.hidden, NSStringFromClass([self.window class]));
 }
 
 #pragma mark - BusDelegate（主线程回调）

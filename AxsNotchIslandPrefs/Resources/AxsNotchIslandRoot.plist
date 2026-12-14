@@ -218,6 +218,11 @@
         </dict>
         <dict>
             <key>cell</key><string>PSButtonCell</string>
+            <key>label</key><string>显示测试卡片（验证刘海）</string>
+            <key>action</key><string>axs_notchisland_showTestCard:</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSButtonCell</string>
             <key>label</key><string>在 Filza 中打开日志</string>
             <key>action</key><string>axs_notchisland_openLogInFilza:</string>
         </dict>

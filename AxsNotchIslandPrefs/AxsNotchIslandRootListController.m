@@ -9,6 +9,8 @@
 static NSString *const kANIConfigChangedNotification = @"com.axs.notchisland.preferences-changed";
 // 与 UpdateModule 监听的检查更新 Darwin 通知一致。
 static NSString *const kANICheckUpdateNotification = @"com.axs.notchisland.checkUpdate";
+// 与 Controller 监听的“显示测试卡片”Darwin 通知一致。
+static NSString *const kANITestCardNotification = @"com.axs.notchisland.testCard";
 // 重置校准涉及的三个键（默认值以面板 plist 中各 specifier 的 default 为准）。
 static NSArray<NSString *> *kANICalibrationKeys(void) {
     return @[@"notchWidthOffset", @"notchHeightOffset", @"notchRoundness"];
@@ -140,6 +142,18 @@ static NSArray<NSString *> *kANICalibrationKeys(void) {
     CFNotificationCenterPostNotification(
         CFNotificationCenterGetDarwinNotifyCenter(),
         (__bridge CFStringRef)kANIConfigChangedNotification, NULL, NULL, YES);
+}
+
+// 通知 SpringBoard 内的 Controller 立即在刘海弹一张测试胶囊（不依赖真实事件）。
+- (void)axs_notchisland_showTestCard:(id)sender {
+    CFNotificationCenterPostNotification(
+        CFNotificationCenterGetDarwinNotifyCenter(),
+        (__bridge CFStringRef)kANITestCardNotification, NULL, NULL, YES);
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"测试卡片已发送"
+        message:@"请回到桌面/锁屏看刘海：若出现一张“刘海灵动岛·测试”胶囊，说明插件已成功加载、窗口与渲染正常。若没有出现，请用下方“在 Filza 中打开日志”查看加载头与开关状态。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 #pragma mark - 诊断日志：Filza 直达 / 分享 / 复制路径 / 清空
