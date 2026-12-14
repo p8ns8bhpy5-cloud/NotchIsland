@@ -95,20 +95,18 @@ jobs:
           echo "=== deb contents ==="
           cat "$LIST"
 
-          # 本插件只注入 SpringBoard，属普通 tweak，dylib/filter 装在
-          # DynamicLibraries（NathanLR v2 扫描目录），不使用 TweakInject。
-          if ! grep -q 'var/jb/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland.dylib' "$LIST"; then
-            echo "::error::dylib 未安装到 var/jb/Library/MobileSubstrate/DynamicLibraries"
-            exit 1
-          fi
-          if ! grep -q 'var/jb/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland.plist' "$LIST"; then
-            echo "::error::filter plist 未与 dylib 同目录安装"
-            exit 1
-          fi
-          if grep -q 'var/jb/usr/lib/TweakInject/AxsNotchIsland.dylib' "$LIST"; then
-            echo "::error::普通 SpringBoard tweak 不应出现在 TweakInject"
-            exit 1
-          fi
+          # 双目录保险：NathanLR/ElleKit 真机从 TweakInject 加载普通 SpringBoard tweak，
+          # 同时保留 DynamicLibraries 传统兼容副本；dylib 内 flock 单例锁防双加载。
+          for P in \
+            'var/jb/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland.dylib' \
+            'var/jb/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland.plist' \
+            'var/jb/usr/lib/TweakInject/AxsNotchIsland.dylib' \
+            'var/jb/usr/lib/TweakInject/AxsNotchIsland.plist' ; do
+            if ! grep -q "$P" "$LIST"; then
+              echo "::error::缺少安装文件: $P"
+              exit 1
+            fi
+          done
           if ! grep -q 'var/jb/Library/PreferenceLoader/Preferences/AxsNotchIslandPrefs.plist' "$LIST"; then
             echo "::error::PreferenceLoader 入口 plist 缺失"
             exit 1
@@ -126,9 +124,9 @@ jobs:
             otool -L "$DYLIB"
             exit 1
           fi
-          echo "✓ 布局正确（DynamicLibraries + 面板齐全），且未硬链 CydiaSubstrate/libellekit"
+          echo "✓ 布局正确（TweakInject + DynamicLibraries 双目录 + 面板齐全），且未硬链 CydiaSubstrate/libellekit"
 
-          # 复用仓库内 34 项硬核验脚本（纯 Python，无外部依赖）。
+          # 复用仓库内硬核验脚本（纯 Python，无外部依赖）。
           python3 scripts/verify_deb.py "$DEB"
 
       - name: Upload Artifacts

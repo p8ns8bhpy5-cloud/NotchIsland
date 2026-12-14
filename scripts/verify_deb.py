@@ -233,22 +233,37 @@ def main():
 
     dylib_path = "var/jb/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland.dylib"
     filter_path = "var/jb/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland.plist"
+    # 双目录保险：NathanLR/ElleKit 真机从 TweakInject 加载，DynamicLibraries 作兼容。
+    ti_dylib_path = "var/jb/usr/lib/TweakInject/AxsNotchIsland.dylib"
+    ti_filter_path = "var/jb/usr/lib/TweakInject/AxsNotchIsland.plist"
     bundle_bin = "var/jb/Library/PreferenceBundles/AxsNotchIslandPrefs.bundle/AxsNotchIslandPrefs"
     root_plist = "var/jb/Library/PreferenceBundles/AxsNotchIslandPrefs.bundle/AxsNotchIslandRoot.plist"
     entry_plist = "var/jb/Library/PreferenceLoader/Preferences/AxsNotchIslandPrefs.plist"
 
-    check("主 dylib 位于 DynamicLibraries", has(dylib_path))
+    check("dylib 位于 DynamicLibraries", has(dylib_path))
     check("filter plist 位于 DynamicLibraries", has(filter_path))
+    check("dylib 镜像位于 TweakInject", has(ti_dylib_path))
+    check("filter plist 镜像位于 TweakInject", has(ti_filter_path))
     check("Prefs bundle 二进制存在", has(bundle_bin))
     check("面板 Root.plist 已打包", has(root_plist))
     check("PreferenceLoader 入口存在", has(entry_plist))
 
-    # 4. 提取主 dylib 做 Mach-O 校验
+    # 4. 提取主 dylib 做 Mach-O 校验（DynamicLibraries 与 TweakInject 两份必须字节一致）
     dylib_bytes = None
+    ti_dylib_bytes = None
     if data_tar:
         for m in data_tar.getmembers():
-            if m.name.lstrip("./") == dylib_path and m.isfile():
+            nm = m.name.lstrip("./")
+            if nm == dylib_path and m.isfile():
                 dylib_bytes = data_tar.extractfile(m).read()
+            elif nm == ti_dylib_path and m.isfile():
+                ti_dylib_bytes = data_tar.extractfile(m).read()
+    if dylib_bytes is not None and ti_dylib_bytes is not None:
+        check("TweakInject 与 DynamicLibraries 的 dylib 字节一致",
+              dylib_bytes == ti_dylib_bytes,
+              "size=%d vs %d" % (len(dylib_bytes), len(ti_dylib_bytes)))
+    else:
+        check("TweakInject 与 DynamicLibraries 的 dylib 字节一致", False, "缺少其中一份")
     if dylib_bytes:
         slices = fat_slices(dylib_bytes)
         archs = {(ct, cs) for ct, cs, _, _ in slices}
@@ -280,13 +295,18 @@ def main():
                     b"SBUIFlashlightController", b"SBLockScreenManager"]:
             check(f"动态解析 {api.decode()}", api in blob)
 
-    # 6. filter plist 仅 springboard
+    # 6. filter plist 仅 springboard（两个目录各一份，都要正确）
     if data_tar:
-        for m in data_tar.getmembers():
-            if m.name.lstrip("./") == filter_path and m.isfile():
-                fp = plistlib.loads(data_tar.extractfile(m).read())
-                bundles = fp.get("Filter", {}).get("Bundles", [])
-                check("filter 仅 com.apple.springboard", bundles == ["com.apple.springboard"], str(bundles))
+        filter_members = {m.name.lstrip("./"): m for m in data_tar.getmembers() if m.isfile()}
+        for fp_path, label in ((filter_path, "DynamicLibraries"), (ti_filter_path, "TweakInject")):
+            m = filter_members.get(fp_path)
+            if m is None:
+                check("filter 仅 com.apple.springboard（%s）" % label, False, "缺失")
+                continue
+            fp = plistlib.loads(data_tar.extractfile(m).read())
+            bundles = fp.get("Filter", {}).get("Bundles", [])
+            check("filter 仅 com.apple.springboard（%s）" % label,
+                  bundles == ["com.apple.springboard"], str(bundles))
 
     # 7. 面板 Root.plist 与 Keys.m 对齐
     if data_tar:

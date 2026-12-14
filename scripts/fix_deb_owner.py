@@ -10,11 +10,12 @@ fix_deb_owner.py — 越狱 deb 打包后处理（AxsNotchIsland 通用版）。
    fakeroot/fauxsu 时会以构建用户(uid=501)运行 dm.pl，导致 deb 内属主为
    501:20；越狱包规范应为 root:wheel，个别注入器/安装器可能拒绝加载。
 
-2) 不做任何路径迁移：NotchIsland 的 dylib/plist 由 roothide/theos 默认安装到
-   var/jb/Library/MobileSubstrate/DynamicLibraries/（与 K2gecamen/SneakyCam/
-   AxsStealthCam v22 完全一致，是 NathanLR v2 注入 mediaserverd/cameracaptured
-   守护进程所扫描的目录）。本脚本只归零属主并注入 postinst，原样保留 Theos
-   打包出的目录结构。
+2) 双目录安装（NathanLR + ElleKit 真机验证）：Theos 默认把 dylib/plist 装到
+   var/jb/Library/MobileSubstrate/DynamicLibraries/；本脚本额外把同一份 dylib/plist
+   复制到 var/jb/usr/lib/TweakInject/。真机日志确认 NathanLR/ElleKit 实际从
+   TweakInject 加载普通 SpringBoard tweak（v1.0.0-8 曾因 postinst 误删 TweakInject
+   副本导致零加载）。两处都放可兼容“只扫其一/两者都扫/两目录为符号链接”的环境；
+   dylib 内 flock 单例锁保证两者都被扫描时只装配一个实例。
 
 不改变压缩格式（Theos rootless 产物为 control.tar.gz + data.tar.lzma，
 lzma 已在目标设备验证可安装），仅解析 ar、解压 tar、归零属主、注入脚本、
@@ -33,12 +34,22 @@ import tarfile
 AR_MAGIC = b"!<arch>\n"
 AR_FMAG = b"`\n"
 
-# 注意：NotchIsland 不做路径迁移；dylib/plist 由 roothide/theos 默认输出到
-# var/jb/Library/MobileSubstrate/DynamicLibraries/。此常量仅作历史对照，未使用。
+# Theos 默认输出目录（传统 Substrate 兼容目录）。
 DYN_DIR = "var/jb/Library/MobileSubstrate/DynamicLibraries/"
+# NathanLR/ElleKit 实际扫描的 tweak 目录（真机日志确认）。
+TI_DIR = "var/jb/usr/lib/TweakInject/"
+
+# 双目录镜像：把 DynamicLibraries 下的同名文件原样复制一份到 TweakInject。
+# 只复制文件，不新增目录条目——dpkg 解压时会自动创建缺失的父目录，且可避免
+# 在“DynamicLibraries 是指向 TweakInject 的符号链接”的环境里写入目录条目冲突。
+MIRROR_COPIES = [
+    ("var/jb/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland.dylib",
+     "var/jb/usr/lib/TweakInject/AxsNotchIsland.dylib"),
+    ("var/jb/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland.plist",
+     "var/jb/usr/lib/TweakInject/AxsNotchIsland.plist"),
+]
 
 # 安装后脚本：强制注入到 control.tar（./postinst，root:root 0755）。
-# 不依赖 Theos 对 layout/DEBIAN 的处理行为，保证 mediaserverd 重启逻辑一定生效。
 POSTINST_NAME = "./postinst"
 
 
@@ -112,32 +123,55 @@ def rewrite_tar(body: bytes, name: str):
     # USTAR 最保守，目标路径均短于 100 字符；避免 PAX 扩展在老 dpkg 上的兼容问题。
     dst = tarfile.open(fileobj=out, mode="w", format=tarfile.USTAR_FORMAT)
     moved = []
-    present_dirs = set()
+    present_names = set()
+    # data.tar 中已读出的普通文件：norm name -> (TarInfo 副本所需元数据, bytes)。
+    data_files = {}
     try:
         for member in src.getmembers():
-            if is_data:
-                # v11：不做任何路径迁移——dylib/plist 保持在
-                # var/jb/Library/MobileSubstrate/DynamicLibraries/（与 K2 一致）。
-                pass
-            else:
+            norm = _norm_name(member.name)
+            if not is_data:
                 # control.tar：丢弃已有 postinst（若 Theos 生成过），稍后统一注入我们的版本。
-                if _norm_name(member.name) in ("postinst", "DEBIAN/postinst"):
+                if norm in ("postinst", "DEBIAN/postinst"):
                     continue
-            if member.isdir():
-                present_dirs.add(member.name.rstrip("/") + "/")
             member.uid = 0
             member.gid = 0
             member.uname = "root"
             member.gname = "root"
             if member.isfile():
                 f = src.extractfile(member)
-                dst.addfile(member, f)
+                payload = f.read() if f else b""
+                dst.addfile(member, io.BytesIO(payload))
+                if is_data:
+                    data_files[norm] = (member, payload)
+                    present_names.add(norm)
             else:
                 dst.addfile(member)
+                if is_data:
+                    present_names.add(norm.rstrip("/"))
 
-        # v11：data.tar 不再补目录（保持 K2 原始布局，Theos 已建好全部目录）。
-        if not is_data:
-            # control.tar：注入安装后脚本（重启 mediaserverd/cameracaptured/SpringBoard）。
+        if is_data:
+            # 双目录镜像：把 DynamicLibraries 下的 dylib/plist 复制到 TweakInject。
+            for src_name, dst_name in MIRROR_COPIES:
+                if dst_name in present_names:
+                    continue  # 目标已存在（Theos 已打包），不重复添加。
+                if src_name not in data_files:
+                    moved.append("mirror SKIP (source missing): %s" % src_name)
+                    continue
+                src_member, payload = data_files[src_name]
+                ti = tarfile.TarInfo(name=dst_name)
+                ti.type = tarfile.REGTYPE
+                ti.size = len(payload)
+                ti.mode = src_member.mode or 0o644
+                ti.uid = 0
+                ti.gid = 0
+                ti.uname = "root"
+                ti.gname = "root"
+                ti.mtime = src_member.mtime or 0
+                dst.addfile(ti, io.BytesIO(payload))
+                present_names.add(dst_name)
+                moved.append("mirror %s -> %s (%d bytes)" % (src_name, dst_name, len(payload)))
+        else:
+            # control.tar：注入安装后脚本。
             content = _load_postinst_bytes()
             ti = tarfile.TarInfo(name=POSTINST_NAME)
             ti.type = tarfile.REGTYPE
