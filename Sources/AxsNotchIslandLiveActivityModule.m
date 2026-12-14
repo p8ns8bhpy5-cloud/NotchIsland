@@ -155,6 +155,17 @@ static const long long kANIHostSceneType = 1;
         for (id descriptor in descriptors) {
             NSString *identifier = [self identifierFromDescriptor:descriptor];
             if (identifier.length == 0) continue;
+            NSString *bundleID = [self bundleIDFromDescriptor:descriptor];
+            if ([AxsNotchIslandLiveActivityModule isSystemMediaBundle:bundleID]) {
+                // 系统音乐实时活动交给 MediaModule 音乐卡，避免占位卡抢占。
+                if (self.entries[identifier]) {
+                    [self destroyHostForEntry:self.entries[identifier]];
+                    [self.entries removeObjectForKey:identifier];
+                    [self clearCardIdentifier:identifier];
+                }
+                ANILog(@"skip system media live activity id=%@ bundle=%@", identifier, bundleID);
+                continue;
+            }
             ANILiveEntry *entry = self.entries[identifier];
             if (!entry) {
                 entry = [[ANILiveEntry alloc] init];
@@ -195,6 +206,19 @@ static const long long kANIHostSceneType = 1;
         }
         if (identifier.length == 0) return;
 
+        // 系统媒体实时活动一律让位给音乐卡。
+        NSString *bundleID = [self bundleIDFromDescriptor:descriptor];
+        if ([AxsNotchIslandLiveActivityModule isSystemMediaBundle:bundleID]) {
+            ANILiveEntry *existing = self.entries[identifier];
+            if (existing) {
+                [self destroyHostForEntry:existing];
+                [self.entries removeObjectForKey:identifier];
+                [self clearCardIdentifier:identifier];
+                [self publishCurrent];
+            }
+            return;
+        }
+
         // state==2：活动被 dismiss/结束。
         if (state == 2) {
             ANILiveEntry *entry = self.entries[identifier];
@@ -226,6 +250,29 @@ static const long long kANIHostSceneType = 1;
 
 #pragma mark - 取值辅助
 
+// 系统“正在播放”实时活动（MediaRemoteUI 等）与 MediaModule 的 MediaRemote 音乐卡是同一播放状态。
+// 若让它走实时活动自绘，只会显示成“MediaRemoteUI / 实时活动”的粗糙占位；
+// 因此这里直接排除，让位给带封面/进度/控制的音乐卡。
++ (BOOL)isSystemMediaBundle:(NSString *)bundleID {
+    if (bundleID.length == 0) return NO;
+    static NSArray<NSString *> *prefixes;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        prefixes = @[
+            @"com.apple.MediaRemoteUI",
+            @"com.apple.MediaRemote",
+            @"com.apple.Music",
+            @"com.apple.NowPlaying",
+            @"com.apple.NowPlayingWidget",
+            @"com.apple.avkit",
+        ];
+    });
+    for (NSString *p in prefixes) {
+        if ([bundleID isEqualToString:p] || [bundleID hasPrefix:[p stringByAppendingString:@"."]]) return YES;
+    }
+    return NO;
+}
+
 - (NSString *)identifierFromDescriptor:(id)descriptor {
     if (!descriptor || ![descriptor respondsToSelector:@selector(activityIdentifier)]) return nil;
     @try {
@@ -249,6 +296,7 @@ static const long long kANIHostSceneType = 1;
     }
     ANILiveEntry *current = nil;
     for (ANILiveEntry *e in self.entries.allValues) {
+        if ([AxsNotchIslandLiveActivityModule isSystemMediaBundle:e.bundleID]) continue;
         if (!current || [e.updatedAt compare:current.updatedAt] == NSOrderedDescending) current = e;
     }
     if (!current) {
@@ -287,21 +335,41 @@ static const long long kANIHostSceneType = 1;
     }
 
     @try {
-        // 宽度固定 340，高度 44..120 自适应。
-        id widthReq = ((id (*)(id, SEL, CGFloat))objc_msgSend)(sizeCls, @selector(fixed:), 340.0);
-        id heightReq = ((id (*)(id, SEL, CGFloat, CGFloat))objc_msgSend)(
-            sizeCls, @selector(initWithMinimum:maximum:), 44.0, 120.0);
+        // 宽度固定 340。
+        id widthReq = nil;
+        if ([sizeCls respondsToSelector:@selector(fixed:)]) {
+            widthReq = ((id (*)(id, SEL, CGFloat))objc_msgSend)(sizeCls, @selector(fixed:), 340.0);
+        }
+        // 高度：iOS17.0 上 initWithMinimum:maximum: 可能不存在（真机报 unrecognized selector），
+        // 依次尝试：min/max 自适应 → fixed: 固定 96 → 直接用数值（部分版本 init 接受 CGFloat）。
+        id heightReq = nil;
+        if ([sizeCls instancesRespondToSelector:@selector(initWithMinimum:maximum:)]) {
+            heightReq = ((id (*)(id, SEL, CGFloat, CGFloat))objc_msgSend)(
+                [sizeCls alloc], @selector(initWithMinimum:maximum:), 44.0, 120.0);
+        }
+        if (!heightReq && [sizeCls respondsToSelector:@selector(fixed:)]) {
+            heightReq = ((id (*)(id, SEL, CGFloat))objc_msgSend)(sizeCls, @selector(fixed:), 96.0);
+        }
         if (!widthReq || !heightReq) {
-            ANILogAlways(@"size request creation failed");
+            ANILogAlways(@"size request creation failed width=%d height=%d (fixed=%d minmax=%d)",
+                         widthReq != nil, heightReq != nil,
+                         [sizeCls respondsToSelector:@selector(fixed:)],
+                         [sizeCls instancesRespondToSelector:@selector(initWithMinimum:maximum:)]);
             return;
         }
-        id itemMetrics = ((id (*)(id, SEL, id, id, CGFloat))objc_msgSend)(
-            itemMetricsCls, @selector(initWithWidth:height:cornerRadius:),
-            widthReq, heightReq, 22.0);
-        id metrics = ((id (*)(id, SEL, id))objc_msgSend)(
-            metricsCls, @selector(initWithLockScreenMetrics:), itemMetrics);
+        id itemMetrics = nil;
+        if ([itemMetricsCls instancesRespondToSelector:@selector(initWithWidth:height:cornerRadius:)]) {
+            itemMetrics = ((id (*)(id, SEL, id, id, CGFloat))objc_msgSend)(
+                [itemMetricsCls alloc], @selector(initWithWidth:height:cornerRadius:),
+                widthReq, heightReq, 22.0);
+        }
+        id metrics = nil;
+        if ([metricsCls instancesRespondToSelector:@selector(initWithLockScreenMetrics:)]) {
+            metrics = ((id (*)(id, SEL, id))objc_msgSend)(
+                [metricsCls alloc], @selector(initWithLockScreenMetrics:), itemMetrics);
+        }
         if (!itemMetrics || !metrics) {
-            ANILogAlways(@"metrics creation failed");
+            ANILogAlways(@"metrics creation failed item=%d metrics=%d", itemMetrics != nil, metrics != nil);
             return;
         }
 

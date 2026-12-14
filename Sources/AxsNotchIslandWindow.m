@@ -54,6 +54,19 @@
 - (BOOL)canBecomeKeyWindow { return NO; }
 - (BOOL)canBecomeFirstResponder { return NO; }
 
+// 关键：全屏透明 window 必须在“胶囊之外”彻底穿透触摸。
+// UIKit 默认 hitTest 在所有子视图都不命中时会回退返回 window 自身，
+// 导致这个 level=StatusBar+2 的全屏 window 拦截 SpringBoard 桌面的图标点击/左右滑动。
+// 这里直接把命中测试委托给 islandView：它只在胶囊实际区域返回视图，其余返回 nil，
+// window 自身也返回 nil，事件即可穿透到下层 SpringBoard 桌面 window。
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (self.hidden || self.alpha < 0.01 || !self.userInteractionEnabled) return nil;
+    UIView *island = self.rootController.islandView;
+    if (!island) return nil;
+    UIView *hit = [island hitTest:point withEvent:event];
+    return hit;
+}
+
 - (void)ani_install {
     axs_notchisland_on_main(^{
         if (self.windowScene == nil) {

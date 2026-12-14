@@ -168,4 +168,18 @@
     }
 }
 
+- (void)ani_handleMediaCommand:(ANIMediaCommand)command {
+    AxsNotchIslandCard *card = self.activeCard;
+    if (!card) return;
+    for (id<AxsNotchIslandModule> module in [self ani_modules]) {
+        if ([module ani_moduleIdentifier] && [card.moduleID isEqualToString:[module ani_moduleIdentifier]]) {
+            if ([module respondsToSelector:@selector(ani_handleMediaCommand:card:)]) {
+                @try { [module ani_handleMediaCommand:command card:card]; }
+                @catch (NSException *e) { ANILogAlways(@"media command %ld exception: %@", (long)command, e); }
+            }
+            return;
+        }
+    }
+}
+
 @end

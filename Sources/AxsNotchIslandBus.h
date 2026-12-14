@@ -64,9 +64,23 @@ typedef NS_ENUM(NSInteger, ANICardKind) {
 @property (nonatomic, strong) NSDate *timestamp;
 @property (nonatomic, strong) NSDictionary *userInfo;
 
+// 音乐卡专用：封面（优先于 iconBundleID 取图标）、播放状态、是否显示控制按钮。
+@property (nonatomic, strong) UIImage *artworkImage;
+@property (nonatomic, assign) BOOL isPlaying;
+@property (nonatomic, assign) BOOL showMediaControls;
+@property (nonatomic, assign) NSTimeInterval elapsed;   // 已播放秒数
+@property (nonatomic, assign) NSTimeInterval duration;   // 总时长秒数
+
 + (instancetype)cardWithKind:(ANICardKind)kind moduleID:(NSString *)moduleID identifier:(NSString *)identifier;
 
 @end
+
+// 音乐控制命令（对齐 MRMediaRemoteSendCommand 的命令枚举）。
+typedef NS_ENUM(NSInteger, ANIMediaCommand) {
+    ANIMediaCommandPlayPause = 2,
+    ANIMediaCommandNextTrack = 4,
+    ANIMediaCommandPreviousTrack = 3,
+};
 
 @protocol AxsNotchIslandModule <NSObject>
 - (NSString *)ani_moduleIdentifier;
@@ -77,6 +91,7 @@ typedef NS_ENUM(NSInteger, ANICardKind) {
 @optional
 - (AxsNotchIslandCard *)ani_currentCard;
 - (void)ani_handleCardTap:(AxsNotchIslandCard *)card;
+- (void)ani_handleMediaCommand:(ANIMediaCommand)command card:(AxsNotchIslandCard *)card;
 - (void)ani_configurationDidChange;
 - (UIViewController *)ani_nativeHostForCard:(AxsNotchIslandCard *)card;
 @end
@@ -111,5 +126,8 @@ typedef NS_ENUM(NSInteger, ANICardKind) {
 
 // 点按当前卡：交给对应模块处理（跳转/播放等）。
 - (void)ani_handleTapOnActiveCard;
+
+// 音乐卡控制按钮（上一首/播放暂停/下一首）：转发给当前卡所属模块。
+- (void)ani_handleMediaCommand:(ANIMediaCommand)command;
 
 @end

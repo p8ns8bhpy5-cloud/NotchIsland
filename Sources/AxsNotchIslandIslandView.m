@@ -169,6 +169,17 @@
     return YES;
 }
 
+// 点在音乐卡控制按钮（上一首/播放暂停/下一首）上时，不让胶囊的点按手势触发，
+// 避免“点播放按钮却同时收起/跳转”。
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    UIView *view = touch.view;
+    while (view) {
+        if ([view isKindOfClass:[UIControl class]]) return NO;
+        view = view.superview;
+    }
+    return YES;
+}
+
 - (void)ani_handleTap:(UITapGestureRecognizer *)gr {
     if (gr.state != UIGestureRecognizerStateEnded) return;
     [self triggerHaptic:UIImpactFeedbackStyleLight];

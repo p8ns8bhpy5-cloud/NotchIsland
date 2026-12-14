@@ -5,14 +5,26 @@
 # 由用户手动注销一次即可加载新 dylib，避免安装中途强杀桌面导致收尾异常。
 # 任何一步失败都不阻塞安装。
 
-# 确保 dylib / filter / 面板 bundle 权限可读（root:wheel 由 fix_deb_owner 归一）。
+# 定位越狱根目录（rootless 通常为 /var/jb；兼容个别环境直接挂根）。
 JBROOT=""
-for c in /var/jb /var/jb; do
+for c in /var/jb ""; do
     if [ -d "$c/Library/MobileSubstrate/DynamicLibraries" ]; then JBROOT="$c"; break; fi
 done
+
 if [ -n "$JBROOT" ]; then
-    chmod 0644 "$JBROOT/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland"*.dylib 2>/dev/null || true
-    chmod 0644 "$JBROOT/Library/MobileSubstrate/DynamicLibraries/AxsNotchIsland"*.plist 2>/dev/null || true
+    DL="$JBROOT/Library/MobileSubstrate/DynamicLibraries"
+    TI="$JBROOT/usr/lib/TweakInject"
+
+    # 1) 统一以传统 Substrate 目录 DynamicLibraries 为准（NathanLR v2 扫描该目录，
+    #    与 BtCallSpeaker / YinCamera 等真机验证过的包一致）。
+    chmod 0644 "$DL/AxsNotchIsland"*.dylib 2>/dev/null || true
+    chmod 0644 "$DL/AxsNotchIsland"*.plist 2>/dev/null || true
+
+    # 2) 清理早期版本可能残留在 TweakInject 的同名文件，避免两个目录各加载一份
+    #    （会导致 constructor 跑两次、出现两个刘海窗口/重复卡片）。
+    if [ -d "$TI" ]; then
+        rm -f "$TI/AxsNotchIsland.dylib" "$TI/AxsNotchIsland.plist" 2>/dev/null || true
+    fi
 fi
 
 exit 0
