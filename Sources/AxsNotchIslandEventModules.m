@@ -764,6 +764,9 @@ static BOOL g_ani_bannerHookInstalled = NO;
 // 通知去重：dedupKey -> 最近一次镜像时间。
 static NSMutableDictionary<NSString *, NSDate *> *g_ani_recentNotif = nil;
 
+// 前向声明：hook IMP 与原方法签名严格一致 void(id,SEL,id)。
+static void ani_bannerPostHook(id self, SEL _cmd, id request);
+
 static NSString *ani_notifString(id obj, NSString *key) {
     if (!obj || key.length == 0) return nil;
     @try {
@@ -773,37 +776,53 @@ static NSString *ani_notifString(id obj, NSString *key) {
     return nil;
 }
 
+// 在同一对象上按候选 key 依次取第一个非空字符串。
+static NSString *ani_notifFirstString(id obj, NSArray<NSString *> *keys) {
+    if (!obj) return nil;
+    for (NSString *k in keys) {
+        NSString *v = ani_notifString(obj, k);
+        if (v.length) return v;
+    }
+    return nil;
+}
+
+static id ani_notifValue(id obj, NSString *key) {
+    if (!obj || key.length == 0) return nil;
+    @try { return [obj valueForKey:key]; } @catch (__unused NSException *e) { return nil; }
+}
+
 static id ani_notifContent(id request) {
     if (!request) return nil;
-    id content = nil;
-    @try { content = [request valueForKey:@"content"]; } @catch (__unused NSException *e) {}
-    if (!content) {
-        @try {
-            id notification = [request valueForKey:@"notification"];
-            if (notification) content = [notification valueForKey:@"content"];
-        } @catch (__unused NSException *e) {}
+    // iOS17 NCNotificationRequest.content（NCNotificationContent/UNNotificationContent）。
+    id content = ani_notifValue(request, @"content");
+    if (content) return content;
+    // 兜底：request.notification.content（UNNotification）。
+    id notification = ani_notifValue(request, @"notification");
+    if (notification) {
+        content = ani_notifValue(notification, @"content");
+        if (content) return content;
     }
-    return content;
+    return nil;
 }
 
 static NSString *ani_notifBundleID(id request, id content) {
     NSString *bid = nil;
-    // 依次尝试 iOS 各版本可能的来源标识路径，全部 KVC 防御式读取。
+    // 样本（DynamicSeth）实测 request.sectionIdentifier 即来源 bundleID，优先。
+    bid = ani_notifString(request, @"sectionIdentifier");
+    if (bid.length) return bid;
     bid = ani_notifString(request, @"bundleIdentifier");
-    if (bid.length == 0) bid = ani_notifString(content, @"bundleIdentifier");
-    if (bid.length == 0) {
-        @try {
-            id section = [request valueForKey:@"section"];
-            bid = ani_notifString(section, @"identifier");
-            if (bid.length == 0) bid = ani_notifString(section, @"bundleIdentifier");
-        } @catch (__unused NSException *e) {}
-    }
-    if (bid.length == 0) {
-        @try {
-            id source = [request valueForKey:@"source"];
-            bid = ani_notifString(source, @"bundleIdentifier");
-        } @catch (__unused NSException *e) {}
-    }
+    if (bid.length) return bid;
+    bid = ani_notifString(content, @"bundleIdentifier");
+    if (bid.length) return bid;
+    @try {
+        id section = [request valueForKey:@"section"];
+        bid = ani_notifString(section, @"identifier") ?: ani_notifString(section, @"bundleIdentifier");
+    } @catch (__unused NSException *e) {}
+    if (bid.length) return bid;
+    @try {
+        id source = [request valueForKey:@"source"];
+        bid = ani_notifString(source, @"bundleIdentifier");
+    } @catch (__unused NSException *e) {}
     return bid;
 }
 
@@ -866,15 +885,16 @@ static NSString *ani_truncateOneLine(NSString *s, NSUInteger max) {
     }
 }
 
-// hook 回调（C 函数）：先放行原实现，保证系统横幅与通知中心完全不受影响，再镜像。
+// hook 回调（C 函数）：先做只读快照并投递镜像卡，再放行原实现，
+// 保证系统横幅与通知中心完全不受影响（先快照可避免原方法改动 request）。
 static void ani_bannerPostHook(id self, SEL _cmd, id request) {
-    if (g_ani_origBannerPostFn) {
-        g_ani_origBannerPostFn(self, _cmd, request);
-    }
     @try {
         [AxsNotchIslandNotificationModule handleIncomingRequest:request];
     } @catch (NSException *e) {
         ANILog(@"notification mirror exception: %@", e);
+    }
+    if (g_ani_origBannerPostFn) {
+        g_ani_origBannerPostFn(self, _cmd, request);
     }
 }
 
@@ -885,12 +905,25 @@ static void ani_bannerPostHook(id self, SEL _cmd, id request) {
            || [AxsNotchIslandKeys boolForKey:ANIKeyExpAlertNotch];
     if (!on || !request) return;
 
+    id notification = ani_notifValue(request, @"notification");
     id content = ani_notifContent(request);
-    NSString *title = ani_notifString(content, @"title");
-    NSString *body = ani_notifString(content, @"body");
-    NSString *subtitle = ani_notifString(content, @"subtitle");
+
+    // 标题/正文/副标题：content -> notification -> request 多路径兜底。
+    NSString *title = ani_notifFirstString(content, @[@"title"]);
+    if (!title) title = ani_notifFirstString(notification, @[@"title"]);
+    if (!title) title = ani_notifFirstString(request, @[@"title", @"text"]);
+
+    NSString *body = ani_notifFirstString(content, @[@"body"]);
+    if (!body) body = ani_notifFirstString(notification, @[@"body"]);
+    if (!body) body = ani_notifFirstString(request, @[@"body", @"text"]);
+
+    NSString *subtitle = ani_notifFirstString(content, @[@"subtitle"]);
+    if (!subtitle) subtitle = ani_notifFirstString(notification, @[@"subtitle"]);
+
     NSString *bundleID = ani_notifBundleID(request, content);
-    NSString *ident = ani_notifString(request, @"identifier");
+    // 去重标识：样本实测 notificationIdentifier 最可靠，其次 identifier/threadIdentifier。
+    NSString *ident = ani_notifString(request, @"notificationIdentifier");
+    if (ident.length == 0) ident = ani_notifString(request, @"identifier");
     if (ident.length == 0) ident = ani_notifString(content, @"threadIdentifier");
 
     NSString *displayTitle = title.length ? title : (subtitle.length ? subtitle : @"新通知");
