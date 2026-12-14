@@ -36,6 +36,18 @@ static inline BOOL axs_notchisland_hooksDisabled(void) {
     return AxsNotchIslandHooksDisabledByCrashGuard;
 }
 
+// =============================================================================
+//  编译期总开关：是否启用 method_setImplementation 私有方法 hook。
+//  v16 默认 0（关闭）。v14/v15 在 iPhone13 iOS17 NathanLR+ElleKit(arm64e) 上
+//  hook 后进入安全模式，在拿到真机崩溃日志、并按 DynamicSeth 反汇编逐个核对
+//  ABI 之前，先保证“零 hook 不崩”，事件全部走系统通知/Darwin/观察者/查询。
+//  后续确认某个 hook 点稳定后，可在 Makefile 用 -DANI_ENABLE_RUNTIME_HOOKS=1
+//  或把这里改为 1 逐个打开。
+// =============================================================================
+#ifndef ANI_ENABLE_RUNTIME_HOOKS
+#define ANI_ENABLE_RUNTIME_HOOKS 0
+#endif
+
 #pragma mark - 进程判定
 
 static inline NSString *axs_notchisland_processName(void) {
