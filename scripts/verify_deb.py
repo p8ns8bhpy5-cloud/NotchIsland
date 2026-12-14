@@ -58,18 +58,39 @@ CPU_TYPE_ARM64 = 0x0100000C
 CPU_SUBTYPE_ARM64E = 2
 
 def fat_slices(data):
-    """返回 [(cputype, cpusubtype, offset, size)]，支持 fat / thin。"""
-    magic = struct.unpack(">I", data[:4])[0]
-    if magic in (0xCAFEBABE, 0xCAFEBABF):
+    """返回 [(cputype, cpusubtype, offset, size)]，支持 fat(32/64) / thin。"""
+    if len(data) < 8:
+        return []
+    magic_be = struct.unpack(">I", data[:4])[0]
+    magic_le = struct.unpack("<I", data[:4])[0]
+    # fat 32-bit（大端）
+    if magic_be in (0xCAFEBABE, 0xCAFEBABF):
         n = struct.unpack(">I", data[4:8])[0]
         out = []
         off = 8
-        for _ in range(n):
+        for _ in range(min(n, 16)):
+            if off + 20 > len(data):
+                break
             ct, cs, fo, sz, _al = struct.unpack(">iiIII", data[off:off+20]); off += 20
             out.append((ct, cs, fo, sz))
         return out
-    # thin mach-o（小端 magic 0xfeedfacf）
-    if struct.unpack("<I", data[:4])[0] == 0xFEEDFACF:
+    # fat 64-bit（大端，fat_arch64 每项 32 字节）
+    if magic_be == 0xCAFEBABF:
+        n = struct.unpack(">I", data[4:8])[0]
+        out = []
+        off = 8
+        for _ in range(min(n, 16)):
+            if off + 32 > len(data):
+                break
+            ct, cs, fo, sz, _al, _r = struct.unpack(">iiQQII", data[off:off+32]); off += 32
+            out.append((ct, cs, fo, sz))
+        return out
+    # thin mach-o 64（小端 magic 0xfeedfacf）
+    if magic_le == 0xFEEDFACF:
+        ct, cs = struct.unpack("<ii", data[4:12])
+        return [(ct, cs, 0, len(data))]
+    # thin mach-o 32（小端 0xfeedface）
+    if magic_le == 0xFEEDFACE:
         ct, cs = struct.unpack("<ii", data[4:12])
         return [(ct, cs, 0, len(data))]
     return []
@@ -174,6 +195,9 @@ def main():
     if dylib_bytes:
         slices = fat_slices(dylib_bytes)
         archs = {(ct, cs) for ct, cs, _, _ in slices}
+        if not any(ct == CPU_TYPE_ARM64 and cs == CPU_SUBTYPE_ARM64E for ct, cs, _, _ in slices):
+            print("    [diag] dylib magic=%s slices=%s" % (dylib_bytes[:4].hex(),
+                  [(hex(ct), cs) for ct, cs, _, _ in slices]))
         check("fat 含 arm64", any(ct == CPU_TYPE_ARM64 and cs == 0 for ct, cs, _, _ in slices))
         check("fat 含 arm64e", any(ct == CPU_TYPE_ARM64 and cs == CPU_SUBTYPE_ARM64E for ct, cs, _, _ in slices))
 
